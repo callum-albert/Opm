@@ -2,7 +2,7 @@ import Testing
 @testable import OMPDesktop
 
 struct MarkdownTests {
-    @Test func parsesHeadingsTablesListsAndCode() {
+    @Test func parsesHeadingsTablesListsCodeAndMath() {
         let source = """
         ## 标题
 
@@ -16,9 +16,13 @@ struct MarkdownTests {
         ```swift
         let x = 1
         ```
+
+        $$
+        E = mc^2
+        $$
         """
         let blocks = MDBlock.parse(source)
-        #expect(blocks.count == 4)
+        #expect(blocks.count == 5)
         if case .heading(let level, let text) = blocks[0] {
             #expect(level == 2)
             #expect(text == "标题")
@@ -34,5 +38,8 @@ struct MarkdownTests {
             #expect(language == "swift")
             #expect(code == "let x = 1")
         } else { Issue.record("expected code block") }
+        if case .math(let latex) = blocks[4] {
+            #expect(latex == "E = mc^2")
+        } else { Issue.record("expected math block") }
     }
 }

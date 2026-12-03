@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import SwiftMath
 
 struct MessageView: View {
     let item: TranscriptItem
@@ -7,7 +8,7 @@ struct MessageView: View {
     var tools: [ToolRun] = []
     @ViewState private var hovering = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 if item.role == "assistant" { BrandMark(size: 16) } else { Image(systemName: "person.crop.circle").foregroundStyle(.secondary) }
                 Text(item.role == "assistant" ? "OMP" : "你").font(.system(size: 12, weight: .semibold))
@@ -24,57 +25,62 @@ struct MessageView: View {
     }
 }
 
-struct ListItem { var marker: String; var ordered: Bool; var text: String }
-
 struct MarkdownBody: View {
     var text: String
-    private var blocks: [MDBlock] { MDBlock.parse(text) }
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.transcriptFontSize) private var fontSize
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(Array(MDBlock.parse(text).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .heading(let level, let text):
-                    Text(inline(text)).font(.system(size: headingSize(level), weight: .semibold)).textSelection(.enabled)
+                    RichText(text: text, size: headingSize(level), weight: .semibold)
+                        .padding(.top, level <= 2 ? 8 : 4)
                 case .paragraph(let text):
-                    Text(inline(text)).font(.system(size: 13)).lineSpacing(5).textSelection(.enabled)
+                    RichText(text: text, size: fontSize)
                 case .list(let items):
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 7) {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(item.marker).font(.system(size: 12, design: item.ordered ? .default : .monospaced)).foregroundStyle(.tertiary).frame(minWidth: 14, alignment: .trailing)
-                                Text(inline(item.text)).font(.system(size: 13)).textSelection(.enabled)
+                                Text(item.marker).font(.system(size: max(10, fontSize - 1), design: item.ordered ? .default : .monospaced)).foregroundStyle(.tertiary).frame(minWidth: 14, alignment: .trailing)
+                                RichText(text: item.text, size: fontSize)
                             }
                         }
                     }
                 case .quote(let text):
                     HStack(alignment: .top, spacing: 10) {
                         RoundedRectangle(cornerRadius: 1).fill(.primary.opacity(0.18)).frame(width: 2)
-                        Text(inline(text)).font(.system(size: 13)).foregroundStyle(.secondary).textSelection(.enabled)
+                        RichText(text: text, size: fontSize).foregroundStyle(.secondary)
                     }
                 case .code(let language, let code):
                     CodeBlock(text: code, language: language)
                 case .table(let rows):
                     tableView(rows)
+                case .math(let latex):
+                    MathBlock(latex: latex)
                 case .rule:
                     Divider().opacity(0.4)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func inline(_ string: String) -> AttributedString {
-        (try? AttributedString(markdown: string, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(string)
-    }
     private func headingSize(_ level: Int) -> CGFloat {
-        [26, 22, 18, 15, 14, 13][min(max(level, 1), 6) - 1]
+        let ratios: [CGFloat] = [1.9, 1.65, 1.4, 1.2, 1.1, 1.0]
+        return fontSize * ratios[min(max(level, 1), 6) - 1]
     }
     private func tableView(_ rows: [[String]]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let dark = colorScheme == .dark
+        let cellSize = max(10, fontSize - 1)
+        return ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rows.indices, id: \.self) { r in
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(rows[r].indices, id: \.self) { c in
-                            Text(inline(rows[r][c])).font(.system(size: 12, weight: r == 0 ? .semibold : .regular)).textSelection(.enabled)
-                                .padding(.horizontal, 10).padding(.vertical, 7).frame(minWidth: 70, alignment: .leading)
+                            InlineText.make(rows[r][c], dark: dark, size: cellSize)
+                                .font(.system(size: cellSize, weight: r == 0 ? .semibold : .regular))
+                                .lineSpacing(cellSize * 0.45)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 10).padding(.vertical, 8).frame(minWidth: 70, alignment: .leading)
                         }
                     }
                     if r < rows.count - 1 { Divider().opacity(0.35) }
@@ -87,17 +93,137 @@ struct MarkdownBody: View {
     }
 }
 
+struct RichText: View {
+    var text: String
+    var size: CGFloat = 13
+    var weight: Font.Weight = .regular
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        InlineText.make(text, dark: colorScheme == .dark, size: size)
+            .font(.system(size: size, weight: weight))
+            .lineSpacing(size * 0.6)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+enum InlineText {
+    private static let mathPattern = try! NSRegularExpression(pattern: "(?<!\\\\)\\$(?!\\$)([^$\\n]+?)(?<!\\\\)\\$|\\\\\\(([^\\n]+?)\\\\\\)")
+
+    static func make(_ source: String, dark: Bool, size: CGFloat) -> Text {
+        var result = Text("")
+        for segment in segments(source) {
+            if segment.isMath {
+                if let image = MathImages.image(latex: segment.text, display: false, fontSize: size, dark: dark) {
+                    result = result + Text(Image(nsImage: image)).baselineOffset(baseline(image, size: size))
+                } else {
+                    result = result + Text("$\(segment.text)$")
+                }
+            } else if !segment.text.isEmpty {
+                result = result + Text(attributed(segment.text, size: size))
+            }
+        }
+        return result
+    }
+
+    private static func segments(_ source: String) -> [(text: String, isMath: Bool)] {
+        let ns = source as NSString
+        let matches = mathPattern.matches(in: source, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return [(source, false)] }
+        var out: [(String, Bool)] = []
+        var cursor = 0
+        for match in matches {
+            if match.range.location > cursor {
+                out.append((ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)), false))
+            }
+            let range = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
+            out.append((ns.substring(with: range), true))
+            cursor = match.range.location + match.range.length
+        }
+        if cursor < ns.length { out.append((ns.substring(from: cursor), false)) }
+        return out
+    }
+
+    private static func attributed(_ string: String, size: CGFloat) -> AttributedString {
+        var value = (try? AttributedString(markdown: string, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(string)
+        for run in value.runs {
+            guard let intent = run.inlinePresentationIntent else { continue }
+            var font: Font?
+            if intent.contains(.code) {
+                font = .system(size: size - 1, design: .monospaced)
+            } else if intent.contains(.stronglyEmphasized) || intent.contains(.emphasized) {
+                var chosen = Font.system(size: size, weight: intent.contains(.stronglyEmphasized) ? .semibold : .regular)
+                if intent.contains(.emphasized) { chosen = chosen.italic() }
+                font = chosen
+            }
+            if let font { value[run.range].font = font }
+        }
+        return value
+    }
+
+    private static func baseline(_ image: NSImage, size: CGFloat) -> CGFloat {
+        -max(0, (image.size.height - size) / 2 + size * 0.2)
+    }
+}
+
+enum MathImages {
+    private static let cache = NSCache<NSString, NSImage>()
+
+    static func image(latex: String, display: Bool, fontSize: CGFloat, dark: Bool) -> NSImage? {
+        let key = "\(display ? 1 : 0)|\(fontSize)|\(dark ? 1 : 0)|\(latex)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let renderer = MTMathImage(latex: latex, fontSize: fontSize, textColor: dark ? .white : .black,
+                                   labelMode: display ? .display : .text)
+        let (error, image) = renderer.asImage()
+        guard error == nil, let image else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+struct MathBlock: View {
+    var latex: String
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.transcriptFontSize) private var fontSize
+    var body: some View {
+        if let image = MathImages.image(latex: latex, display: true, fontSize: max(15, fontSize + 4), dark: colorScheme == .dark) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                Image(nsImage: image).interpolation(.high)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
+        } else {
+            Text(latex).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+    }
+}
+
 struct CodeBlock: View {
     var text: String
     var language: String
+    @Environment(\.transcriptFontSize) private var fontSize
     var body: some View {
-        VStack(spacing: 0) {
-            HStack { Text(language.isEmpty ? "code" : language).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary); Spacer(); Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) } label: { Label("复制", systemImage: "doc.on.doc").font(.system(size: 10)) }.buttonStyle(.plain).foregroundStyle(.secondary) }.padding(11)
+        let labelSize = max(9, fontSize * 0.75)
+        let codeSize = max(10, fontSize * 0.85)
+        return VStack(spacing: 0) {
+            HStack { Text(language.isEmpty ? "code" : language).font(.system(size: labelSize, design: .monospaced)).foregroundStyle(.tertiary); Spacer(); Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) } label: { Label("复制", systemImage: "doc.on.doc").font(.system(size: labelSize)) }.buttonStyle(.plain).foregroundStyle(.secondary) }.padding(11)
             Divider().opacity(0.3)
-            ScrollView(.horizontal) { Text(text).font(.system(size: 11, design: .monospaced)).lineSpacing(4).textSelection(.enabled).padding(13).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView(.horizontal) { Text(text).font(.system(size: codeSize, design: .monospaced)).lineSpacing(codeSize * 0.5).textSelection(.enabled).padding(13).frame(maxWidth: .infinity, alignment: .leading) }
         }.background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.05)))
     }
 }
+
+private struct TranscriptFontSizeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 13
+}
+extension EnvironmentValues {
+    var transcriptFontSize: CGFloat {
+        get { self[TranscriptFontSizeKey.self] }
+        set { self[TranscriptFontSizeKey.self] = newValue }
+    }
+}
+
+struct ListItem { var marker: String; var ordered: Bool; var text: String }
 
 enum MDBlock {
     case heading(Int, String)
@@ -106,6 +232,7 @@ enum MDBlock {
     case quote(String)
     case code(String, String)
     case table([[String]])
+    case math(String)
     case rule
 
     static func parse(_ text: String) -> [MDBlock] {
@@ -115,6 +242,18 @@ enum MDBlock {
         while i < lines.count {
             let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { i += 1; continue }
+            if trimmed == "$$" || trimmed == "\\[" {
+                let close = trimmed == "$$" ? "$$" : "\\]"
+                var body: [String] = []
+                i += 1
+                while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces) != close { body.append(lines[i]); i += 1 }
+                if i < lines.count { i += 1 }
+                out.append(.math(body.joined(separator: "\n")))
+                continue
+            }
+            if trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$"), trimmed.count > 4 {
+                out.append(.math(String(trimmed.dropFirst(2).dropLast(2)))); i += 1; continue
+            }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 let fence = String(trimmed.prefix(3))
                 let language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
@@ -204,6 +343,7 @@ enum MDBlock {
     private static func startsBlock(_ lines: [String], _ i: Int) -> Bool {
         let line = lines[i].trimmingCharacters(in: .whitespaces)
         return line.isEmpty || line.hasPrefix("```") || line.hasPrefix("~~~") || line.hasPrefix(">")
+            || line == "$$" || line == "\\[" || line.hasPrefix("$$")
             || heading(line) != nil || isRule(line) || listItem(line) != nil || isTableStart(lines, i)
     }
 }

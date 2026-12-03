@@ -6,11 +6,16 @@
 <key>CFBundleName</key><string>OMP</string>
 <key>CFBundleDisplayName</key><string>OMP</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.2</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.1.3</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>27.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSSupportsAutomaticTermination</key><false/>
+<key>NSDesktopFolderUsageDescription</key><string>OMP 读取你打开的工作区文件，以完成代码任务。</string>
+<key>NSDocumentsFolderUsageDescription</key><string>OMP 读取你打开的工作区文件，以完成代码任务。</string>
+<key>NSDownloadsFolderUsageDescription</key><string>OMP 读取你打开的工作区文件，以完成代码任务。</string>
+<key>NSRemovableVolumesUsageDescription</key><string>OMP 读取你选择的外部卷工作区文件。</string>
+<key>NSNetworkVolumesUsageDescription</key><string>OMP 读取你选择的网络卷工作区文件。</string>
 </dict></plist>

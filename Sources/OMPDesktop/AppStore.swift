@@ -25,14 +25,16 @@ import UniformTypeIdentifiers
     var requests: [UIRequest] = []
     var settingsTab = 0
     var showSettings = false
-    var showPalette = false
+    var catalogSkills: [CatalogSkill] = []
+    var catalogExtensions: [CatalogExtension] = []
+    var catalogLoading = false
+    var catalogError: String?
     var showInspector = false
     var sidebarVisible = true
     var inspectorTab = 0
     var search = ""
     var mode = "agent"
     var approval = "write"
-    var availableCommands: [JSON] = []
     var providers: [JSON] = []
     var savingCredential = false
     var subagents: [JSON] = []
@@ -53,6 +55,9 @@ import UniformTypeIdentifiers
     }
     var agentDirectory: URL { stateURL.deletingLastPathComponent().appendingPathComponent("Agent") }
     var appearance: String = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
+    var fontSize: Double = UserDefaults.standard.object(forKey: "transcriptFontSize") as? Double ?? 13 {
+        didSet { UserDefaults.standard.set(fontSize, forKey: "transcriptFontSize") }
+    }
     private let rpc = RPCClient()
     private var generation = UUID()
     private var preferredModel: String? = UserDefaults.standard.string(forKey: "selectedModel")
@@ -95,6 +100,10 @@ import UniformTypeIdentifiers
         else { let w = Workspace(path: url.path); workspaces.append(w); workspaceID = w.id }
         newConversation()
     }
+    func conversations(in workspaceID: UUID) -> [Conversation] {
+        conversations.filter { $0.workspaceID == workspaceID && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
+            .sorted { $0.pinned == $1.pinned ? $0.updated > $1.updated : $0.pinned }
+    }
     func selectWorkspace(_ w: Workspace) {
         guard !busy else { notice = "请先停止当前任务再切换工作区"; return }
         workspaceID = w.id
@@ -103,7 +112,15 @@ import UniformTypeIdentifiers
     func newConversation() {
         guard !busy else { notice = "请先停止当前任务再新建会话"; return }
         guard let workspaceID else { chooseWorkspace(); return }
-        let c = Conversation(workspaceID: workspaceID); conversations.insert(c, at: 0); selectedID = c.id
+        startConversation(in: workspaceID)
+    }
+    func newConversation(in workspace: Workspace) {
+        guard !busy else { notice = "请先停止当前任务再新建会话"; return }
+        startConversation(in: workspace.id)
+    }
+    private func startConversation(in id: UUID) {
+        workspaceID = id
+        let c = Conversation(workspaceID: id); conversations.insert(c, at: 0); selectedID = c.id
         messages = []; tools = []; draft = ""; attachments = []; persist(); connect()
     }
     func selectConversation(_ c: Conversation) {
@@ -112,9 +129,16 @@ import UniformTypeIdentifiers
     }
     func deleteConversation(_ c: Conversation) {
         guard !busy else { return }
-        conversations.removeAll { $0.id == c.id }
         if selectedID == c.id { selectedID = nil; messages = []; tools = []; rpc.stop(); connected = false }
+        if let path = c.sessionPath, FileManager.default.fileExists(atPath: path) {
+            try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        }
+        conversations.removeAll { $0.id == c.id }
         persist()
+    }
+    func togglePin(_ c: Conversation) {
+        guard let i = conversations.firstIndex(where: { $0.id == c.id }) else { return }
+        conversations[i].pinned.toggle(); persist()
     }
     func rename(_ c: Conversation, to title: String) {
         guard let i = conversations.firstIndex(where: { $0.id == c.id }), !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -140,7 +164,6 @@ import UniformTypeIdentifiers
                     messages = history["messages"].array.enumerated().map { TranscriptItem.parse($0.element, id: "history-\($0.offset)") }
                     restoreTools()
                     let m = try await rpc.request("get_available_models"); guard generation == gen else { return }; models = m["models"].array.map(ModelOption.init)
-                    if let commands = try? await rpc.request("get_available_commands") { availableCommands = commands["commands"].array }
                     try? rpc.send("set_subagent_subscription", ["level": .string("progress")])
                     try? rpc.send("set_ask_dialog", ["enabled": .bool(true)])
                 } catch { guard generation == gen else { return }; self.error = error.localizedDescription; connecting = false }
@@ -200,7 +223,6 @@ import UniformTypeIdentifiers
     func handle(_ f: JSON) {
         switch f["type"].string {
         case "engine_error": error = f["message"].string; connecting = false; connected = false
-        case "available_commands_update": availableCommands = f["commands"].array
         case "agent_start": busy = true
         case "session_settled": busy = false; refreshState()
         case "agent_end": refreshState()

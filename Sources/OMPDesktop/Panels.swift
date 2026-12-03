@@ -67,6 +67,10 @@ struct SettingsView: View {
     @Bindable var store: AppStore
     @ViewState private var keyProvider = "deepseek"
     @ViewState private var apiKey = ""
+    @ViewState private var pendingSkillDelete: CatalogSkill?
+    @ViewState private var pendingExtensionDelete: CatalogExtension?
+    @ViewState private var showSystemSkills = false
+    @ViewState private var showSystemExtensions = false
     var body: some View {
         TabView(selection: $store.settingsTab) {
             general.tabItem { Label("通用", systemImage: "slider.horizontal.3") }.tag(0)
@@ -76,12 +80,30 @@ struct SettingsView: View {
             diagnostics.tabItem { Label("诊断", systemImage: "waveform.path.ecg") }.tag(3)
         }
         .padding(.horizontal, 18)
+        .padding(.top, 6)
         .padding(.bottom, 20)
-        .frame(width: 640, height: 520)
+        .frame(width: 680, height: 640)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsWindowBackground())
+        .alert("删除技能？", isPresented: Binding(get: { pendingSkillDelete != nil }, set: { if !$0 { pendingSkillDelete = nil } })) {
+            Button("删除", role: .destructive) { if let skill = pendingSkillDelete { store.deleteSkill(skill) }; pendingSkillDelete = nil }
+            Button("取消", role: .cancel) { pendingSkillDelete = nil }
+        } message: { Text("技能目录将移到废纸篓。") }
+        .alert("删除扩展？", isPresented: Binding(get: { pendingExtensionDelete != nil }, set: { if !$0 { pendingExtensionDelete = nil } })) {
+            Button("删除", role: .destructive) { if let ext = pendingExtensionDelete { store.deleteExtension(ext) }; pendingExtensionDelete = nil }
+            Button("取消", role: .cancel) { pendingExtensionDelete = nil }
+        } message: { Text("扩展或插件会被卸载/移到废纸篓。") }
     }
     private var general: some View {
         Form {
             Section("外观") { Picker("主题", selection: $store.appearance) { Text("跟随系统").tag("system"); Text("深色").tag("dark"); Text("浅色").tag("light") }.onChange(of: store.appearance) { _, v in UserDefaults.standard.set(v, forKey: "appearance") } }
+            Section("对话") {
+                HStack(spacing: 12) {
+                    Text("字体大小")
+                    Slider(value: $store.fontSize, in: 11...20, step: 1)
+                    Text("\(Int(store.fontSize))").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
+                }
+            }
             Section("内置 Agent 引擎") {
                 LabeledContent("集成方式", value: "上游源码 SDK")
                 LabeledContent("引擎版本", value: store.engineManifest["version"].string.isEmpty ? "尚未构建" : store.engineManifest["version"].string)
@@ -113,15 +135,60 @@ struct SettingsView: View {
         }.padding(.horizontal, 18).onAppear { if store.connected { store.loadProviders() } }
     }
     private var extensions: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("沿用你的 OMP 能力").font(.headline)
-            Text("内置引擎从应用数据目录与当前工作区加载技能、规则、MCP 和扩展。使用 / 指令调用已加载的能力。").font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(6)
-            HStack { Button("打开 OMP 配置目录") { try? FileManager.default.createDirectory(at: store.agentDirectory, withIntermediateDirectories: true); NSWorkspace.shared.open(store.agentDirectory) }; Button("查看可用指令") { NSApp.keyWindow?.performClose(nil); store.showPalette = true } }
-            Divider()
-            Text("安装与管理").font(.system(size: 12, weight: .semibold))
-            Text("技能与 MCP 配置保存在应用的 Agent 目录。修改配置后重新连接以载入。").font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(5)
-            Spacer()
-        }.padding(24)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("技能与扩展").font(.headline)
+                Spacer()
+                if store.catalogLoading { ProgressView().controlSize(.small) }
+                Button("刷新") { store.refreshCatalog() }.disabled(store.catalogLoading)
+            }
+            if let error = store.catalogError { Text(error).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    sectionHeader("技能", count: userSkills.count)
+                    if userSkills.isEmpty && !store.catalogLoading { Text("未发现技能。").font(.system(size: 11)).foregroundStyle(.tertiary) }
+                    ForEach(userSkills) { skill in skillRow(skill) }
+                    if !systemSkills.isEmpty { systemGroup(title: "系统技能", skills: systemSkills, expanded: $showSystemSkills) }
+                    sectionHeader("扩展", count: userExtensions.count)
+                    if userExtensions.isEmpty && !store.catalogLoading { Text("未发现扩展。").font(.system(size: 11)).foregroundStyle(.tertiary) }
+                    ForEach(userExtensions) { ext in extensionRow(ext) }
+                    if !systemExtensions.isEmpty { systemGroup(title: "系统扩展", extensions: systemExtensions, expanded: $showSystemExtensions) }
+                }.padding(.vertical, 2)
+            }
+            Text("系统项来自引擎或应用自身，默认收起。用户项来自 ~/.agents、~/.omp 或项目目录；插件由 omp plugin 管理。")
+                .font(.system(size: 10)).foregroundStyle(.tertiary)
+        }.padding(18).onAppear { store.refreshCatalog() }
+    }
+    private var userSkills: [CatalogSkill] { store.catalogSkills.filter { !$0.system } }
+    private var systemSkills: [CatalogSkill] { store.catalogSkills.filter { $0.system } }
+    private var userExtensions: [CatalogExtension] { store.catalogExtensions.filter { !$0.system } }
+    private var systemExtensions: [CatalogExtension] { store.catalogExtensions.filter { $0.system } }
+    private func skillRow(_ skill: CatalogSkill) -> some View {
+        CatalogRow(name: skill.name, detail: skill.detail, category: skill.category,
+                   enabled: Binding(get: { skill.enabled }, set: { store.setSkill(skill, enabled: $0) }),
+                   canDelete: skill.deletable, onDelete: { pendingSkillDelete = skill })
+    }
+    private func extensionRow(_ ext: CatalogExtension) -> some View {
+        CatalogRow(name: ext.name, detail: ext.detail, category: ext.category,
+                   enabled: Binding(get: { ext.enabled }, set: { store.setExtension(ext, enabled: $0) }),
+                   canDelete: ext.deletable, onDelete: { pendingExtensionDelete = ext })
+    }
+    private func systemGroup(title: String, skills: [CatalogSkill], expanded: Binding<Bool>) -> some View {
+        DisclosureGroup(isExpanded: expanded) {
+            VStack(alignment: .leading, spacing: 8) { ForEach(skills) { skillRow($0) } }.padding(.top, 6)
+        } label: {
+            sectionHeader(title, count: skills.count)
+        }
+    }
+    private func systemGroup(title: String, extensions: [CatalogExtension], expanded: Binding<Bool>) -> some View {
+        DisclosureGroup(isExpanded: expanded) {
+            VStack(alignment: .leading, spacing: 8) { ForEach(extensions) { extensionRow($0) } }.padding(.top, 6)
+        } label: {
+            sectionHeader(title, count: extensions.count)
+        }
+    }
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        Text("\(title) · \(count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
     }
     private var diagnostics: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -130,34 +197,43 @@ struct SettingsView: View {
         }.padding(20)
     }
 }
-struct CommandPalette: View {
-    @Bindable var store: AppStore
-    @ViewState private var query = ""
-    private var commands: [JSON] { store.availableCommands.filter { query.isEmpty || $0["name"].string.localizedCaseInsensitiveContains(query) || $0["description"].string.localizedCaseInsensitiveContains(query) } }
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField("搜索指令、技能或操作…", text: $query).textFieldStyle(.plain); Button { store.showPalette = false } label: { Text("esc").font(.system(size: 10)).foregroundStyle(.tertiary) }.buttonStyle(.plain) }.padding(20)
-            Divider()
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    action("新建会话", icon: "square.and.pencil", shortcut: "⌘ N", action: store.newConversation)
-                    action("打开工作区", icon: "folder", shortcut: "⌘ O", action: store.chooseWorkspace)
-                    action("整理上下文", icon: "arrow.triangle.2.circlepath", shortcut: "") { store.command("compact") }
-                    action("查看 Git 变更", icon: "point.3.connected.trianglepath.dotted", shortcut: "", action: store.showDiff)
-                    action("设置", icon: "gearshape", shortcut: "⌘ ,") { store.showSettings = true }
-                    if !commands.isEmpty { Text("OMP 指令").font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 18) }
-                    ForEach(Array(commands.enumerated()), id: \.offset) { _, c in
-                        Button { store.draft = "/" + c["name"].string + " "; store.showPalette = false } label: {
-                            VStack(alignment: .leading, spacing: 4) { Text("/" + c["name"].string).font(.system(size: 12, weight: .medium, design: .monospaced)); Text(c["description"].string).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }.frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(8)
-            }
-        }.frame(width: 550, height: 430)
+struct SettingsWindowBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            view.window?.isOpaque = true
+            view.window?.backgroundColor = .windowBackgroundColor
+        }
+        return view
     }
-    private func action(_ title: String, icon: String, shortcut: String, action: @escaping () -> Void) -> some View {
-        Group { if query.isEmpty || title.localizedCaseInsensitiveContains(query) {
-            Button { store.showPalette = false; action() } label: { HStack(spacing: 12) { Image(systemName: icon).foregroundStyle(.secondary).frame(width: 18); Text(title).font(.system(size: 12)); Spacer(); Text(shortcut).font(.system(size: 10)).foregroundStyle(.tertiary) }.padding(12).contentShape(Rectangle()) }.buttonStyle(.plain)
-        } }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+struct CatalogRow: View {
+    var name: String
+    var detail: String
+    var category: String
+    @Binding var enabled: Bool
+    var canDelete: Bool
+    var onDelete: () -> Void
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Toggle("", isOn: $enabled).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(name).font(.system(size: 12, weight: .medium))
+                    Text(category).font(.system(size: 9, weight: .medium)).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(.primary.opacity(0.06), in: Capsule())
+                }
+                if !detail.isEmpty { Text(detail).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer(minLength: 4)
+            if canDelete {
+                Button(action: onDelete) { Image(systemName: "trash").font(.system(size: 11)) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("删除")
+            }
+        }
+        .padding(10)
+        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9))
     }
 }

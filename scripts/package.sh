@@ -20,12 +20,20 @@ cp "$bin_dir/OMP" "$app/Contents/MacOS/OMP"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.icns .build/engine/engine-manifest.json "$app/Contents/Resources/"
 cp .build/engine/omp-engine "$app/Contents/Helpers/omp-engine"
+if [[ -d "$bin_dir/SwiftMath_SwiftMath.bundle" ]]; then cp -R "$bin_dir/SwiftMath_SwiftMath.bundle" "$app/Contents/Resources/"; fi
 cp upstream/oh-my-pi/LICENSE "$app/Contents/Resources/OMP-LICENSE.txt"
 if [[ -f upstream/oh-my-pi/packages/coding-agent/THIRD-PARTY-NOTICES.txt ]]; then
   cp upstream/oh-my-pi/packages/coding-agent/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 fi
 codesign --verify --strict "$app/Contents/Helpers/omp-engine"
-codesign --force --sign - "$app"
+sign_identity="${OMP_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)}"
+if [[ -n "$sign_identity" ]]; then
+  print "Signing with: $sign_identity"
+  codesign --force --sign "$sign_identity" "$app"
+else
+  print -u2 "warning: no code signing identity; ad-hoc signing loses folder permissions after rebuilds"
+  codesign --force --sign - "$app"
+fi
 codesign --verify --deep --strict "$app"
 mkdir -p dist
 # Never keep a browsable .app in dist: Spotlight indexes it and the Applications
