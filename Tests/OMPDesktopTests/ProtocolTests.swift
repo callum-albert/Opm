@@ -35,6 +35,14 @@ struct ProtocolTests {
         store.handle(frame("message_start", "")); store.handle(frame("message_update", "a")); store.handle(frame("message_end", "answer"))
         #expect(store.messages.count == 1); #expect(store.messages[0].text == "answer")
     }
+    @Test @MainActor func testCommandOutputAndCatalogUpdateAreVisible() {
+        let store = AppStore(stateDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.handle(.object(["type": .string("available_commands_update"), "commands": .array([
+            .object(["name": .string("compact"), "description": .string("Compact the conversation")])])]))
+        #expect(store.availableCommands.count == 1)
+        store.handle(.object(["type": .string("command_output"), "text": .string("Context compacted")]))
+        #expect(store.messages.last?.text == "Context compacted")
+    }
     @Test @MainActor func testApprovalRemainsPendingUntilUserResponse() {
         let store = AppStore(stateDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         store.handle(.object(["type": .string("extension_ui_request"), "id": .string("approval"), "method": .string("confirm"), "title": .string("Run command?")]))

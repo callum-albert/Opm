@@ -16,6 +16,7 @@ struct Composer: View {
                 } label: { Label(store.mode == "agent" ? "Agent 模式" : "计划模式", systemImage: store.mode == "agent" ? "circle.hexagongrid" : "list.bullet.clipboard").font(.system(size: 12)).foregroundStyle(.secondary) }.menuStyle(.borderlessButton).fixedSize().disabled(store.busy)
                 Spacer()
             }.padding(.horizontal, 8)
+            if !suggestedCommands.isEmpty { commandSuggestions }
             VStack(spacing: 0) {
                 if !store.attachments.isEmpty {
                     ScrollView(.horizontal) {
@@ -50,6 +51,37 @@ struct Composer: View {
                 for p in providers { _ = p.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in store.attachments.append(Attachment(url: url)) } } } }; return !providers.isEmpty
             }
         }
+    }
+    private var slashQuery: String? {
+        let rest = store.draft.dropFirst()
+        guard store.draft.hasPrefix("/"), !rest.contains(where: { $0.isWhitespace }) else { return nil }
+        return String(rest)
+    }
+    private var suggestedCommands: [JSON] {
+        guard let query = slashQuery else { return [] }
+        return Array(store.availableCommands.filter { command in
+            query.isEmpty || command["name"].string.localizedCaseInsensitiveContains(query)
+                || command["aliases"].array.contains { $0.string.localizedCaseInsensitiveContains(query) }
+                || command["description"].string.localizedCaseInsensitiveContains(query)
+        }.prefix(8))
+    }
+    private var commandSuggestions: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(suggestedCommands.enumerated()), id: \.offset) { index, command in
+                Button { store.draft = "/" + command["name"].string + " " } label: {
+                    HStack(spacing: 10) {
+                        Text("/" + command["name"].string).font(.system(size: 11, weight: .medium, design: .monospaced))
+                        Text(command["description"].string).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 8)
+                        let source = command["source"].string
+                        if !source.isEmpty { Text(source).font(.system(size: 9)).foregroundStyle(.tertiary) }
+                    }.padding(.horizontal, 12).padding(.vertical, 7).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if index < suggestedCommands.count - 1 { Divider().opacity(0.35) }
+            }
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
     }
     private var canSend: Bool { store.busy || (store.connected && (!store.draft.isEmpty || !store.attachments.isEmpty)) }
     private var approvalLabel: String { store.approval == "yolo" ? "完全自动" : store.approval == "always-ask" ? "每次询问" : "工作区内修改" }

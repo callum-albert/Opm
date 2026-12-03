@@ -36,6 +36,7 @@ import UniformTypeIdentifiers
     var mode = "agent"
     var approval = "write"
     var providers: [JSON] = []
+    var availableCommands: [JSON] = []
     var savingCredential = false
     var subagents: [JSON] = []
     var todos: [JSON] = []
@@ -164,6 +165,7 @@ import UniformTypeIdentifiers
                     messages = history["messages"].array.enumerated().map { TranscriptItem.parse($0.element, id: "history-\($0.offset)") }
                     restoreTools()
                     let m = try await rpc.request("get_available_models"); guard generation == gen else { return }; models = m["models"].array.map(ModelOption.init)
+                    if let commands = try? await rpc.request("get_available_commands") { availableCommands = commands["commands"].array }
                     try? rpc.send("set_subagent_subscription", ["level": .string("progress")])
                     try? rpc.send("set_ask_dialog", ["enabled": .bool(true)])
                 } catch { guard generation == gen else { return }; self.error = error.localizedDescription; connecting = false }
@@ -202,11 +204,12 @@ import UniformTypeIdentifiers
                 } else { message += "\n附加文件（请用 read 工具读取）：" + a.url.path }
             }
             let wasBusy = busy
+            let isCommand = text.hasPrefix("/")
             try rpc.send(wasBusy ? "follow_up" : "prompt", ["message": .string(message), "images": .array(images)], id: UUID().uuidString)
-            if !wasBusy { busy = true }
-            else { notice = "已加入后续消息队列" }
+            if !wasBusy && !isCommand { busy = true }
+            else if wasBusy { notice = "已加入后续消息队列" }
             if let i = conversations.firstIndex(where: { $0.id == selectedID }) {
-                if conversations[i].title == "新会话" { conversations[i].title = String(text.prefix(32)) }
+                if !isCommand && conversations[i].title == "新会话" { conversations[i].title = String(text.prefix(32)) }
                 conversations[i].updated = Date(); persist()
             }
             draft = ""; attachments = []
@@ -223,6 +226,11 @@ import UniformTypeIdentifiers
     func handle(_ f: JSON) {
         switch f["type"].string {
         case "engine_error": error = f["message"].string; connecting = false; connected = false
+        case "available_commands_update": availableCommands = f["commands"].array
+        case "command_output":
+            if !f["text"].string.isEmpty {
+                messages.append(TranscriptItem(id: "command-\(UUID().uuidString)", role: "assistant", text: f["text"].string))
+            }
         case "agent_start": busy = true
         case "session_settled": busy = false; refreshState()
         case "agent_end": refreshState()
