@@ -91,6 +91,17 @@ struct ProtocolTests {
         store.handle(.object(["type": .string("tool_execution_end"), "toolCallId": .string("t"), "isError": .bool(true), "result": .object(["content": .array([.object(["text": .string("exit 1")])])])]))
         #expect(store.tools.count == 1); #expect(store.tools[0].finished); #expect(store.tools[0].isError); #expect(store.tools[0].output == "exit 1")
     }
+    @Test @MainActor func testRestoredConversationStartsInHistoryLoadingState() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let original = AppStore(stateDirectory: dir)
+        let workspace = Workspace(path: "/tmp")
+        let conversation = Conversation(title: "Restored", workspaceID: workspace.id)
+        original.workspaces = [workspace]; original.conversations = [conversation]; original.selectedID = conversation.id; original.persist()
+        let restored = AppStore(stateDirectory: dir)
+        #expect(restored.loadingHistory)
+        #expect(restored.messages.isEmpty)
+    }
     @Test @MainActor func testWorkspaceIndexPersistsWithoutCopyingTranscript() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

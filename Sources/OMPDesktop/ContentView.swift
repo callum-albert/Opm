@@ -11,7 +11,8 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 toolbar
                 ZStack {
-                    if store.messages.isEmpty { welcome }
+                    if store.messages.isEmpty && store.loadingHistory { loadingConversation }
+                    else if store.messages.isEmpty { welcome }
                     else { transcript }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let req = store.requests.first { RequestCard(store: store, request: req).padding(.horizontal, 24).padding(.bottom, 12) }
@@ -54,6 +55,12 @@ struct ContentView: View {
             IconButton(icon: "square.and.arrow.up", help: "导出会话") { store.exportMarkdown() }.disabled(store.messages.isEmpty)
             IconButton(icon: "sidebar.right", help: "工作区检查器") { store.showInspector.toggle(); if store.showInspector { store.browse(); store.refreshAgents() } }
         }.padding(.leading, store.sidebarVisible ? 18 : 80).padding(.trailing, 20).frame(height: 52)
+    }
+    private var loadingConversation: some View {
+        VStack(spacing: 12) {
+            ProgressView().controlSize(.small)
+            Text("正在载入会话…").font(.system(size: 12)).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var welcome: some View {
         GeometryReader { geo in

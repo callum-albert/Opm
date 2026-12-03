@@ -243,6 +243,7 @@ extension AppStore {
         conversations.removeAll { $0.sessionPath == session.path }
         conversations.insert(conversation, at: 0)
         selectedID = conversation.id
+        loadingHistory = true
         messages = []; tools = []; draft = ""; showCapabilities = false
         persist(); connect()
     }

@@ -18,6 +18,7 @@ import UniformTypeIdentifiers
     var thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]
     var connected = false
     var connecting = false
+    var loadingHistory = false
     var busy = false
     var error: String?
     var notice: String?
@@ -94,11 +95,12 @@ import UniformTypeIdentifiers
         if let data = try? Data(contentsOf: stateURL), let s = try? JSONDecoder().decode(SavedState.self, from: data) {
             workspaces = s.workspaces; conversations = s.conversations; selectedID = s.selectedID
             workspaceID = conversations.first { $0.id == selectedID }?.workspaceID ?? workspaces.first?.id
+            loadingHistory = selectedID != nil
         }
         rpc.onEvent = { [weak self] in self?.handle($0) }
         rpc.onExit = { [weak self] s in
             guard let self else { return }
-            self.connected = false; self.busy = false; self.connecting = false
+            self.connected = false; self.busy = false; self.connecting = false; self.loadingHistory = false
             self.error = self.diagnostics.isEmpty ? s : s + "\n" + String(self.diagnostics.suffix(1800))
         }
         rpc.onDiagnostic = { [weak self] s in
@@ -138,10 +140,12 @@ import UniformTypeIdentifiers
     private func startConversation(in id: UUID) {
         workspaceID = id
         let c = Conversation(workspaceID: id); conversations.insert(c, at: 0); selectedID = c.id
+        loadingHistory = false
         messages = []; tools = []; draft = ""; attachments = []; persist(); connect()
     }
     func selectConversation(_ c: Conversation) {
         guard !busy else { notice = "请先停止当前任务再切换会话"; return }
+        loadingHistory = true
         selectedID = c.id; workspaceID = c.workspaceID; messages = []; tools = []; attachments = []; draft = ""; persist(); connect()
     }
     func deleteConversation(_ c: Conversation) {
@@ -179,15 +183,16 @@ import UniformTypeIdentifiers
                     let history = try await rpc.request("get_messages")
                     guard generation == gen else { return }
                     messages = history["messages"].array.enumerated().map { TranscriptItem.parse($0.element, id: "history-\($0.offset)") }
+                    loadingHistory = false
                     restoreTools()
                     let m = try await rpc.request("get_available_models"); guard generation == gen else { return }; models = m["models"].array.map(ModelOption.init)
                     if let commands = try? await rpc.request("get_available_commands") { availableCommands = commands["commands"].array }
                     refreshFileMentions()
                     try? rpc.send("set_subagent_subscription", ["level": .string("progress")])
                     try? rpc.send("set_ask_dialog", ["enabled": .bool(true)])
-                } catch { guard generation == gen else { return }; self.error = error.localizedDescription; connecting = false }
+                } catch { guard generation == gen else { return }; self.loadingHistory = false; self.error = error.localizedDescription; connecting = false }
             }
-        } catch { connecting = false; self.error = error.localizedDescription }
+        } catch { loadingHistory = false; connecting = false; self.error = error.localizedDescription }
     }
     func applyState(_ s: JSON) {
         if !s["model"]["id"].string.isEmpty { selectedModel = ModelOption(s["model"]) }
