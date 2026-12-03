@@ -17,6 +17,7 @@ struct Composer: View {
                 Spacer()
             }.padding(.horizontal, 8)
             if !suggestedCommands.isEmpty { commandSuggestions }
+            else if !mentionSuggestions.isEmpty { mentionSuggestionsView }
             VStack(spacing: 0) {
                 if !store.attachments.isEmpty {
                     ScrollView(.horizontal) {
@@ -82,6 +83,36 @@ struct Composer: View {
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
+    }
+    private var mentionQuery: String? {
+        guard let token = store.draft.split(whereSeparator: { $0.isWhitespace }).last, token.hasPrefix("@") else { return nil }
+        return String(token.dropFirst())
+    }
+    private var mentionSuggestions: [String] {
+        guard let query = mentionQuery else { return [] }
+        return Array(store.fileMentions.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }.prefix(8))
+    }
+    private var mentionSuggestionsView: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(mentionSuggestions.enumerated()), id: \.offset) { index, path in
+                Button { insertMention(path) } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "doc.text").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(path).font(.system(size: 11)).lineLimit(1)
+                        Spacer(minLength: 8)
+                    }.padding(.horizontal, 12).padding(.vertical, 6).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if index < mentionSuggestions.count - 1 { Divider().opacity(0.3) }
+            }
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
+    }
+    private func insertMention(_ path: String) {
+        guard let query = mentionQuery else { return }
+        if let range = store.draft.range(of: "@" + query, options: .backwards) {
+            store.draft.replaceSubrange(range, with: "@" + path + " ")
+        }
     }
     private var canSend: Bool { store.busy || (store.connected && (!store.draft.isEmpty || !store.attachments.isEmpty)) }
     private var approvalLabel: String { store.approval == "yolo" ? "完全自动" : store.approval == "always-ask" ? "每次询问" : "工作区内修改" }

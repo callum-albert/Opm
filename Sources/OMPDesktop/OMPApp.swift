@@ -33,6 +33,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
             CommandGroup(after: .sidebar) { Button("显示/隐藏侧栏") { withAnimation(.smooth(duration: 0.22)) { store.sidebarVisible.toggle() } }.keyboardShortcut("s") }
             CommandGroup(after: .appInfo) { Button("检查更新…") { store.settingsTab = 4; store.showSettings = true; Task { await store.updater.check() } } }
             CommandMenu("Agent") {
+                Button("OMP 能力…") { store.showCapabilities = true }.keyboardShortcut("k")
                 Button("停止任务", action: store.abort).keyboardShortcut(".").disabled(!store.busy)
                 Button("整理上下文") { store.command("compact") }.disabled(!store.connected || store.busy)
                 Button("工作区检查器") { store.showInspector.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])

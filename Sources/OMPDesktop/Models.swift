@@ -36,4 +36,14 @@ struct ModelOption: Identifiable, Equatable {
 struct Attachment: Identifiable { var id = UUID(); var url: URL; var isImage: Bool { ["png", "jpg", "jpeg", "gif", "webp"].contains(url.pathExtension.lowercased()) } }
 struct UIRequest: Identifiable { var frame: JSON; var id: String { frame["id"].string }; var method: String { frame["method"].string } }
 struct FileNode: Identifiable { var url: URL; var directory: Bool; var id: String { url.path }; var name: String { url.lastPathComponent } }
+struct GitFile: Identifiable, Equatable {
+    var path: String; var index: String; var worktree: String
+    var id: String { path }
+    var staged: Bool { index != " " && index != "?" }
+    var untracked: Bool { index == "?" }
+    var label: String { (index + worktree).trimmingCharacters(in: .whitespaces) }
+}
+struct SessionSummary: Identifiable, Equatable {
+    var id: String; var title: String; var cwd: String; var path: String; var updated: Date
+}
 struct SavedState: Codable { var workspaces: [Workspace]; var conversations: [Conversation]; var selectedID: UUID? }

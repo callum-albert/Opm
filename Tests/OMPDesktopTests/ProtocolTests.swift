@@ -35,6 +35,41 @@ struct ProtocolTests {
         store.handle(frame("message_start", "")); store.handle(frame("message_update", "a")); store.handle(frame("message_end", "answer"))
         #expect(store.messages.count == 1); #expect(store.messages[0].text == "answer")
     }
+    @Test func testGitStatusParsing() {
+        let files = AppStore.parseGitStatus(" M Sources/App.swift\nA  New.swift\n?? notes.txt\nR  old.swift -> new.swift\n")
+        #expect(files.count == 4)
+        #expect(files[0].path == "Sources/App.swift" && !files[0].staged)
+        #expect(files[1].path == "New.swift" && files[1].staged)
+        #expect(files[2].path == "notes.txt" && files[2].untracked)
+        #expect(files[3].path == "new.swift")
+    }
+    @Test func testSessionIndexParsesTitleAndCwd() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("2026-01-01T00-00-00-000Z_test.jsonl")
+        let lines = """
+        {"type":"title","v":1,"title":"恢复测试","source":"auto","updatedAt":"2026-01-02T03:04:05.000Z"}
+        {"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp/workspace"}
+        """
+        try lines.write(to: file, atomically: true, encoding: .utf8)
+        let sessions = AppStore.scanSessions([root])
+        #expect(sessions.count == 1)
+        #expect(sessions[0].title == "恢复测试")
+        #expect(sessions[0].cwd == "/tmp/workspace")
+        #expect(sessions[0].path == file.resolvingSymlinksInPath().path)
+    }
+    @Test func testFileMentionsStayRelative() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let nested = root.appendingPathComponent("Sources")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "x".write(to: nested.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        try "x".write(to: nested.appendingPathComponent("skip.md"), atomically: true, encoding: .utf8)
+        let files = AppStore.scanFiles(root.path)
+        #expect(files.contains("Sources/App.swift"))
+        #expect(!files.contains { $0.hasPrefix("/") })
+    }
     @Test @MainActor func testCommandOutputAndCatalogUpdateAreVisible() {
         let store = AppStore(stateDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         store.handle(.object(["type": .string("available_commands_update"), "commands": .array([

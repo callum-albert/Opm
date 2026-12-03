@@ -8,13 +8,66 @@ struct RequestCard: View {
     @ViewState private var input = ""
     @ViewState private var answers: [String: Set<String>] = [:]
     @ViewState private var custom: [String: String] = [:]
+    @ViewState private var keyMonitor: Any?
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack { Image(systemName: request.method == "confirm" ? "hand.raised" : "bubble.left.and.text.bubble.right").foregroundStyle(Color.accentColor); Text(request.frame["title"].string.isEmpty ? "OMP 需要你的确认" : request.frame["title"].string).font(.system(size: 13, weight: .semibold)); Spacer(); Button("取消") { store.respond(request, fields: ["cancelled": .bool(true)]) }.font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(.secondary) }
+        Group {
+            if request.method == "confirm" { confirmation }
+            else { generic }
+        }
+        .onAppear { input = request.frame["prefill"].string; installKeyMonitor() }
+        .onDisappear { removeKeyMonitor() }
+        .id(request.id)
+    }
+    private func installKeyMonitor() {
+        guard request.method == "confirm", keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                store.respond(request, fields: ["confirmed": .bool(true)])
+                return nil
+            }
+            if event.keyCode == 53 {
+                store.respond(request, fields: ["confirmed": .bool(false)])
+                return nil
+            }
+            return event
+        }
+    }
+    private func removeKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+    private var confirmation: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: "hand.raised.fill").font(.system(size: 15)).foregroundStyle(.orange).frame(width: 20)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(request.frame["title"].string.isEmpty ? "OMP 需要你的确认" : request.frame["title"].string).font(.system(size: 12.5, weight: .semibold))
+                    Text(request.frame["message"].string).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("拒绝") { store.respond(request, fields: ["confirmed": .bool(false)]) }
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+                Button("允许") { store.respond(request, fields: ["confirmed": .bool(true)]) }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    }
+    private var generic: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Color.accentColor); Text(request.frame["title"].string.isEmpty ? "OMP 需要你的确认" : request.frame["title"].string).font(.system(size: 12.5, weight: .semibold)); Spacer(); Button("取消") { store.respond(request, fields: ["cancelled": .bool(true)]) }.font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(.secondary) }
             switch request.method {
-            case "confirm":
-                Text(request.frame["message"].string).font(.system(size: 12)).textSelection(.enabled)
-                HStack { Spacer(); Button("拒绝") { store.respond(request, fields: ["confirmed": .bool(false)]) }; Button("允许") { store.respond(request, fields: ["confirmed": .bool(true)]) }.buttonStyle(.borderedProminent) }
             case "select":
                 ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(Array(request.frame["options"].array.enumerated()), id: \.offset) { _, option in
                     Button { store.respond(request, fields: ["value": option]) } label: { Text(option.string).font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8)) }.buttonStyle(.plain)
@@ -48,7 +101,7 @@ struct RequestCard: View {
                 Button("在浏览器中打开登录页面") { let value = request.frame["launchUrl"].string.isEmpty ? request.frame["url"].string : request.frame["launchUrl"].string; if let url = URL(string: value), ["http", "https"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; store.requests.removeAll { $0.id == request.id } }.buttonStyle(.borderedProminent)
             default: EmptyView()
             }
-        }.padding(18).frame(maxWidth: 850).glassPanel(16).onAppear { input = request.frame["prefill"].string }.id(request.id)
+        }.padding(16).frame(maxWidth: 820).glassPanel(16)
     }
 }
 struct NativeForm: NSViewRepresentable {

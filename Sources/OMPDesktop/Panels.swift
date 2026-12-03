@@ -6,12 +6,13 @@ struct Inspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack { Text("工作区").font(.system(size: 13, weight: .semibold)); Spacer(); IconButton(icon: "xmark", help: "关闭检查器") { store.showInspector = false } }.padding(.horizontal, 18).frame(height: 52)
-            Picker("检查器", selection: $store.inspectorTab) { Text("文件").tag(0); Text("任务").tag(1); Text("终端").tag(2) }.pickerStyle(.segmented).padding(.horizontal, 15).padding(.bottom, 15)
+            Picker("检查器", selection: $store.inspectorTab) { Text("文件").tag(0); Text("任务").tag(1); Text("终端").tag(2); Text("Git").tag(3) }.pickerStyle(.segmented).padding(.horizontal, 15).padding(.bottom, 15)
             Divider().opacity(0.4)
             switch store.inspectorTab {
             case 0: files
             case 1: tasks
-            default: terminal
+            case 2: terminal
+            default: git
             }
         }.background(.bar).overlay(alignment: .leading) { Rectangle().fill(.primary.opacity(0.07)).frame(width: 0.5) }
     }
@@ -51,6 +52,49 @@ struct Inspector: View {
             Divider().opacity(0.4)
             HStack { Text("❯").foregroundStyle(.tertiary); TextField("输入命令", text: $store.terminalCommand).textFieldStyle(.plain).font(.system(size: 11, design: .monospaced)).onSubmit(store.runTerminal); if store.terminalBusy { Button { store.command("abort_bash") } label: { Image(systemName: "stop.fill") }.buttonStyle(.plain) } else { Button(action: store.runTerminal) { Image(systemName: "return") }.buttonStyle(.plain).disabled(!store.connected) } }.padding(14)
         }
+    }
+    private var git: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Git 变更").font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if store.gitBusy { ProgressView().controlSize(.mini) }
+                Button("暂存全部") { store.stageAllGit() }.font(.system(size: 10)).buttonStyle(.plain).disabled(!store.connected || store.gitBusy)
+                IconButton(icon: "arrow.clockwise", help: "刷新 Git 状态") { store.refreshGit() }
+            }.padding(.horizontal, 14).padding(.vertical, 8)
+            Divider().opacity(0.4)
+            if store.gitFiles.isEmpty {
+                ContentUnavailableView("工作区干净", systemImage: "checkmark.seal", description: Text(store.connected ? "没有未提交的变更。" : "连接引擎后查看 Git 变更。"))
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(store.gitFiles) { file in
+                            HStack(spacing: 8) {
+                                Text(file.label.isEmpty ? "?" : file.label).font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(file.untracked ? Color.orange : Color.secondary).frame(width: 20)
+                                Text(file.path).font(.system(size: 11)).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button(file.staged ? "取消暂存" : "暂存") { file.staged ? store.unstageGit(file) : store.stageGit(file) }.font(.system(size: 9)).buttonStyle(.plain).disabled(store.gitBusy)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(store.gitSelected == file.path ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                            .onTapGesture { Task { await store.loadGitDiff(file.path) } }
+                        }
+                    }.padding(8)
+                }.frame(maxHeight: 220)
+                Divider().opacity(0.4)
+                ScrollView {
+                    Text(store.gitDiff.isEmpty ? "选择文件查看差异。" : store.gitDiff)
+                        .font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }
+                Divider().opacity(0.4)
+                VStack(spacing: 6) {
+                    TextField("提交说明", text: $store.gitMessage).textFieldStyle(.roundedBorder).font(.system(size: 11)).onSubmit(store.commitGit)
+                    Button("提交") { store.commitGit() }.buttonStyle(.borderedProminent).controlSize(.small).frame(maxWidth: .infinity).disabled(store.gitBusy || store.gitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.padding(10)
+            }
+        }.onAppear { store.refreshGit() }
     }
 }
 struct PreviewSheet: View {

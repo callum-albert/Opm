@@ -33,6 +33,22 @@ import UniformTypeIdentifiers
     var sidebarVisible = true
     var inspectorTab = 0
     var search = ""
+    var showCapabilities = false
+    var capabilityTab = 0
+    var commandLog: [String] = []
+    var fileMentions: [String] = []
+    var usageReport: JSON = .null
+    var usageLoading = false
+    var sessionIndex: [SessionSummary] = []
+    var sessionLoading = false
+    var marketBusy = false
+    var marketLog = ""
+    var skillHits: [JSON] = []
+    var gitFiles: [GitFile] = []
+    var gitDiff = ""
+    var gitSelected: String?
+    var gitMessage = ""
+    var gitBusy = false
     var mode = "agent"
     var approval = "write"
     var providers: [JSON] = []
@@ -59,7 +75,7 @@ import UniformTypeIdentifiers
     var fontSize: Double = UserDefaults.standard.object(forKey: "transcriptFontSize") as? Double ?? 13 {
         didSet { UserDefaults.standard.set(fontSize, forKey: "transcriptFontSize") }
     }
-    private let rpc = RPCClient()
+    let rpc = RPCClient()
     private var generation = UUID()
     private var preferredModel: String? = UserDefaults.standard.string(forKey: "selectedModel")
     private var lastAgentRefresh = Date.distantPast
@@ -166,6 +182,7 @@ import UniformTypeIdentifiers
                     restoreTools()
                     let m = try await rpc.request("get_available_models"); guard generation == gen else { return }; models = m["models"].array.map(ModelOption.init)
                     if let commands = try? await rpc.request("get_available_commands") { availableCommands = commands["commands"].array }
+                    refreshFileMentions()
                     try? rpc.send("set_subagent_subscription", ["level": .string("progress")])
                     try? rpc.send("set_ask_dialog", ["enabled": .bool(true)])
                 } catch { guard generation == gen else { return }; self.error = error.localizedDescription; connecting = false }
@@ -216,6 +233,12 @@ import UniformTypeIdentifiers
         } catch { self.error = error.localizedDescription }
     }
     func abort() { command("abort") }
+    func runSlash(_ text: String) {
+        guard connected else { notice = "连接后才能运行指令"; return }
+        guard !busy else { notice = "请先停止当前任务"; return }
+        draft = text
+        send()
+    }
     func attach() {
         let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.prompt = "添加到上下文"
         if p.runModal() == .OK { attachments.append(contentsOf: p.urls.map { Attachment(url: $0) }) }
@@ -229,7 +252,9 @@ import UniformTypeIdentifiers
         case "available_commands_update": availableCommands = f["commands"].array
         case "command_output":
             if !f["text"].string.isEmpty {
-                messages.append(TranscriptItem(id: "command-\(UUID().uuidString)", role: "assistant", text: f["text"].string))
+                let text = f["text"].string
+                messages.append(TranscriptItem(id: "command-\(UUID().uuidString)", role: "assistant", text: text))
+                commandLog.append(text); if commandLog.count > 40 { commandLog.removeFirst(commandLog.count - 40) }
             }
         case "agent_start": busy = true
         case "session_settled": busy = false; refreshState()

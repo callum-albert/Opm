@@ -198,12 +198,12 @@ extension AppStore {
         _ = try await runEngine(["config", "set", "skills.ignoredSkills", json])
     }
 
-    private func runEngine(_ arguments: [String]) async throws -> Data {
+    func runEngine(_ arguments: [String], cwd: String? = nil) async throws -> Data {
         guard let executable = ompCLIPath else {
             throw RPCError.message("未找到 omp CLI（~/.local/bin/omp）。技能与扩展管理需要本机安装的 omp。")
         }
         let agent = agentDirectory.path
-        let cwd = currentWorkspace?.path
+        let cwd = cwd ?? currentWorkspace?.path
         return try await Task.detached(priority: .userInitiated) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executable)
@@ -228,7 +228,7 @@ extension AppStore {
         }.value
     }
 
-    private var ompCLIPath: String? {
+    var ompCLIPath: String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var candidates = ["\(home)/.local/bin/omp", "/opt/homebrew/bin/omp", "/usr/local/bin/omp", "/usr/bin/omp"]
         if let path = ProcessInfo.processInfo.environment["PATH"] {

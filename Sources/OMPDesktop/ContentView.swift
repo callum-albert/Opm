@@ -35,6 +35,7 @@ struct ContentView: View {
         .background(WindowTransparency())
         .onChange(of: store.showSettings) { _, show in if show { openSettings(); store.showSettings = false } }
         .sheet(isPresented: $store.updater.showUpdate) { UpdatePrompt(updater: store.updater) }
+        .sheet(isPresented: $store.showCapabilities) { CapabilitiesSheet(store: store) }
         .sheet(isPresented: Binding(get: { !store.previewTitle.isEmpty }, set: { if !$0 { store.previewTitle = "" } })) { PreviewSheet(store: store) }
         .task { if store.currentWorkspace != nil { store.connect() } }
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: store.showInspector)
@@ -137,6 +138,7 @@ struct Sidebar: View {
             VStack(spacing: 2) {
                 nav("文件与变更", icon: "folder", trailing: nil) { store.showInspector = true; store.inspectorTab = 0; store.browse() }
                 nav("技能与扩展", icon: "puzzlepiece.extension", trailing: nil) { store.settingsTab = 2; store.showSettings = true }
+                nav("OMP 能力", icon: "command", trailing: "⌘K") { store.showCapabilities = true }
             }.padding(.horizontal, 14).padding(.top, 19)
             HStack {
                 Text("工作区").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
