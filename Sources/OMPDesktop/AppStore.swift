@@ -27,6 +27,7 @@ import UniformTypeIdentifiers
     var showSettings = false
     var showPalette = false
     var showInspector = false
+    var sidebarVisible = true
     var inspectorTab = 0
     var search = ""
     var mode = "agent"

@@ -49,7 +49,7 @@ zsh scripts/test.sh
 OMP_TEST_ENGINE="$PWD/.build/engine/omp-engine" zsh scripts/test.sh
 ```
 
-构建产物：`dist/OMP.app`、`dist/OMP-macOS-arm64.zip`、`dist/OMP-macOS-arm64.dmg` 及其 SHA-256 校验文件。在系统临时目录签名并进行严格校验后归档，避开 Documents 的 File Provider 元数据对签名检查的影响。应用采用本地 ad-hoc 签名；公开分发前需要 Developer ID 签名与公证。
+构建产物：`dist/OMP-macOS-arm64.zip`、`dist/OMP-macOS-arm64.dmg` 及其 SHA-256 校验文件（`dist/` 不保留可启动的 `.app` 副本，避免它和 `/Applications` 中的安装版同时出现在应用列表）。在系统临时目录签名并进行严格校验后归档，避开 Documents 的 File Provider 元数据对签名检查的影响。应用采用本地 ad-hoc 签名；公开分发前需要 Developer ID 签名与公证。
 
 N-API 构建暂存目录已迁至系统临时目录，修正 Rust 编译成功后发布 `.node` 文件时出现的 `Filesystem transaction file changed while it was read` 错误。
 

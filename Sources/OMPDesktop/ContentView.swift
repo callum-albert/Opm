@@ -3,11 +3,11 @@ import AppKit
 
 struct ContentView: View {
     @Bindable var store: AppStore
-    @ViewState private var sidebarVisible = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
     var body: some View {
         HStack(spacing: 0) {
-            if sidebarVisible { Sidebar(store: store).frame(width: 248).transition(.move(edge: .leading).combined(with: .opacity)) }
+            if store.sidebarVisible { Sidebar(store: store).frame(width: 248).transition(.move(edge: .leading).combined(with: .opacity)) }
             VStack(spacing: 0) {
                 toolbar
                 ZStack {
@@ -26,12 +26,14 @@ struct ContentView: View {
                 if !store.messages.isEmpty { Composer(store: store).frame(maxWidth: 850).padding(.horizontal, 32).padding(.bottom, 14) }
                 footer
             }
+            .background(Color(nsColor: .windowBackgroundColor))
             if store.showInspector { Inspector(store: store).frame(width: 310).transition(.move(edge: .trailing)) }
         }
         .foregroundStyle(.primary)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .ignoresSafeArea(edges: .top)
+        .background(WindowTransparency())
+        .onChange(of: store.showSettings) { _, show in if show { openSettings(); store.showSettings = false } }
         .sheet(isPresented: $store.updater.showUpdate) { UpdatePrompt(updater: store.updater) }
-        .sheet(isPresented: $store.showSettings) { SettingsView(store: store) }
         .sheet(isPresented: $store.showPalette) { CommandPalette(store: store) }
         .sheet(isPresented: Binding(get: { !store.previewTitle.isEmpty }, set: { if !$0 { store.previewTitle = "" } })) { PreviewSheet(store: store) }
         .task { store.updater.start(); if store.currentWorkspace != nil { store.connect() } }
@@ -45,7 +47,7 @@ struct ContentView: View {
     }
     private var toolbar: some View {
         HStack(spacing: 12) {
-            IconButton(icon: "sidebar.left", help: "显示或隐藏侧栏") { withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { sidebarVisible.toggle() } }
+            IconButton(icon: "sidebar.left", help: "显示或隐藏侧栏") { withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { store.sidebarVisible.toggle() } }
             if !store.messages.isEmpty { Text(store.title).font(.system(size: 13, weight: .medium)).lineLimit(1) }
             Spacer()
             HStack(spacing: 5) {
@@ -54,7 +56,7 @@ struct ContentView: View {
             }
             IconButton(icon: "square.and.arrow.up", help: "导出会话") { store.exportMarkdown() }.disabled(store.messages.isEmpty)
             IconButton(icon: "sidebar.right", help: "工作区检查器") { store.showInspector.toggle(); if store.showInspector { store.browse(); store.refreshAgents() } }
-        }.padding(.leading, sidebarVisible ? 18 : 80).padding(.trailing, 20).frame(height: 52)
+        }.padding(.leading, store.sidebarVisible ? 18 : 80).padding(.trailing, 20).frame(height: 52)
     }
     private var welcome: some View {
         GeometryReader { geo in
@@ -168,7 +170,7 @@ struct Sidebar: View {
                 }.padding(.horizontal, 21).padding(.vertical, 20).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
-        .background { Rectangle().fill(.ultraThinMaterial).overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.07)).frame(width: 0.5) } }
+        .background { SidebarMaterial().overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.07)).frame(width: 0.5) } }
         .alert("重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名称", text: $renameText)
             Button("保存") { if let c = renaming { store.rename(c, to: renameText) }; renaming = nil }; Button("取消", role: .cancel) { renaming = nil }

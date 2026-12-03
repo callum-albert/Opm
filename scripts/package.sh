@@ -28,6 +28,9 @@ codesign --verify --strict "$app/Contents/Helpers/omp-engine"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 mkdir -p dist
+# Never keep a browsable .app in dist: Spotlight indexes it and the Applications
+# grid then shows a second OMP beside the copy installed in /Applications.
+touch dist/.metadata_never_index
+rm -rf dist/OMP.app
 ditto -c -k --norsrc --keepParent "$app" dist/OMP-macOS-arm64.zip
-ditto --norsrc "$app" dist/OMP.app
 print "Built source-integrated application: $PWD/dist/OMP-macOS-arm64.zip"

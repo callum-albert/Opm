@@ -4,6 +4,8 @@ cd "${0:A:h:h}"
 stage=$(mktemp -d /tmp/omp-dmg.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/root" dist
+# Keep build artifacts out of Spotlight so no extra OMP icon is registered.
+touch dist/.metadata_never_index
 ditto -x -k dist/OMP-macOS-arm64.zip "$stage/root"
 codesign --verify --deep --strict "$stage/root/OMP.app"
 ln -s /Applications "$stage/root/Applications"

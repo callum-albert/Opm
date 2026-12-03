@@ -68,16 +68,16 @@ struct SettingsView: View {
     @ViewState private var keyProvider = "deepseek"
     @ViewState private var apiKey = ""
     var body: some View {
-        VStack(spacing: 0) {
-            HStack { Text("设置").font(.system(size: 19, weight: .semibold)); Spacer(); Button("完成") { store.showSettings = false }.keyboardShortcut(.cancelAction) }.padding(24)
-            TabView(selection: $store.settingsTab) {
-                general.tabItem { Label("通用", systemImage: "slider.horizontal.3") }.tag(0)
-                accounts.tabItem { Label("模型账户", systemImage: "person.crop.circle") }.tag(1)
-                extensions.tabItem { Label("技能与扩展", systemImage: "puzzlepiece.extension") }.tag(2)
-                UpdateSettings(updater: store.updater).tabItem { Label("更新", systemImage: "arrow.down.circle") }.tag(4)
-                diagnostics.tabItem { Label("诊断", systemImage: "waveform.path.ecg") }.tag(3)
-            }.padding(.horizontal, 18).padding(.bottom, 20)
-        }.frame(width: 640, height: 520)
+        TabView(selection: $store.settingsTab) {
+            general.tabItem { Label("通用", systemImage: "slider.horizontal.3") }.tag(0)
+            accounts.tabItem { Label("模型账户", systemImage: "person.crop.circle") }.tag(1)
+            extensions.tabItem { Label("技能与扩展", systemImage: "puzzlepiece.extension") }.tag(2)
+            UpdateSettings(updater: store.updater).tabItem { Label("更新", systemImage: "arrow.down.circle") }.tag(4)
+            diagnostics.tabItem { Label("诊断", systemImage: "waveform.path.ecg") }.tag(3)
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 20)
+        .frame(width: 640, height: 520)
     }
     private var general: some View {
         Form {
@@ -107,7 +107,7 @@ struct SettingsView: View {
             if store.providers.isEmpty { ContentUnavailableView("连接 OMP 后查看账户", systemImage: "key", description: Text("使用应用内置引擎登录。凭据保存在本应用的数据目录。")) }
             ScrollView {
                 LazyVStack(spacing: 0) { ForEach(Array(store.providers.enumerated()), id: \.offset) { _, p in
-                    HStack { VStack(alignment: .leading, spacing: 4) { Text(p["name"].string).font(.system(size: 12, weight: .medium)); Text(p["authenticated"].bool ? "已登录" : p["id"].string).font(.system(size: 10)).foregroundStyle(.secondary) }; Spacer(); Button(p["authenticated"].bool ? "重新登录" : "登录") { store.command("login", ["providerId": p["id"]]); store.showSettings = false }.disabled(!p["available"].bool) }.padding(12); Divider().opacity(0.4)
+                    HStack { VStack(alignment: .leading, spacing: 4) { Text(p["name"].string).font(.system(size: 12, weight: .medium)); Text(p["authenticated"].bool ? "已登录" : p["id"].string).font(.system(size: 10)).foregroundStyle(.secondary) }; Spacer(); Button(p["authenticated"].bool ? "重新登录" : "登录") { store.command("login", ["providerId": p["id"]]); NSApp.keyWindow?.performClose(nil) }.disabled(!p["available"].bool) }.padding(12); Divider().opacity(0.4)
                 } }
             }
         }.padding(.horizontal, 18).onAppear { if store.connected { store.loadProviders() } }
@@ -116,7 +116,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             Text("沿用你的 OMP 能力").font(.headline)
             Text("内置引擎从应用数据目录与当前工作区加载技能、规则、MCP 和扩展。使用 / 指令调用已加载的能力。").font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(6)
-            HStack { Button("打开 OMP 配置目录") { try? FileManager.default.createDirectory(at: store.agentDirectory, withIntermediateDirectories: true); NSWorkspace.shared.open(store.agentDirectory) }; Button("查看可用指令") { store.showSettings = false; store.showPalette = true } }
+            HStack { Button("打开 OMP 配置目录") { try? FileManager.default.createDirectory(at: store.agentDirectory, withIntermediateDirectories: true); NSWorkspace.shared.open(store.agentDirectory) }; Button("查看可用指令") { NSApp.keyWindow?.performClose(nil); store.showPalette = true } }
             Divider()
             Text("安装与管理").font(.system(size: 12, weight: .semibold))
             Text("技能与 MCP 配置保存在应用的 Agent 目录。修改配置后重新连接以载入。").font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(5)

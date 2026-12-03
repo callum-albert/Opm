@@ -30,7 +30,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
                 Button("导入 OMP 会话…", action: store.importSession)
                 Button("导出 Markdown…", action: store.exportMarkdown).disabled(store.messages.isEmpty)
             }
-            CommandGroup(replacing: .appSettings) { Button("设置…") { store.showSettings = true }.keyboardShortcut(",") }
+            CommandGroup(after: .sidebar) { Button("显示/隐藏侧栏") { withAnimation(.smooth(duration: 0.22)) { store.sidebarVisible.toggle() } }.keyboardShortcut("s") }
             CommandGroup(after: .appInfo) { Button("检查更新…") { store.settingsTab = 4; store.showSettings = true; Task { await store.updater.check() } } }
             CommandMenu("Agent") {
                 Button("命令面板") { store.showPalette = true }.keyboardShortcut("k")
@@ -38,6 +38,10 @@ typealias ViewState<Value> = SwiftUI.State<Value>
                 Button("整理上下文") { store.command("compact") }.disabled(!store.connected || store.busy)
                 Button("工作区检查器") { store.showInspector.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
             }
+        }
+        Settings {
+            SettingsView(store: store)
+                .preferredColorScheme(store.appearance == "system" ? nil : store.appearance == "dark" ? .dark : .light)
         }
     }
 }
@@ -75,3 +79,27 @@ struct GlassPanel: ViewModifier {
     func body(content: Content) -> some View { content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius)) }
 }
 extension View { func glassPanel(_ radius: CGFloat = 20) -> some View { modifier(GlassPanel(radius: radius)) } }
+
+// Let the sidebar sample the desktop behind the window, as native sidebars do.
+struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) { view.material = .sidebar }
+}
+
+struct WindowTransparency: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            view.window?.isOpaque = false
+            view.window?.backgroundColor = .clear
+        }
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
