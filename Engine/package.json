@@ -1,0 +1,5 @@
+{
+  "name": "omp-desktop-sdk-host",
+  "private": true,
+  "type": "module"
+}

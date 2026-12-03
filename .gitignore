@@ -1,0 +1,8 @@
+.build/
+dist/
+.runtime-smoke/
+upstream/oh-my-pi/
+.DS_Store
+*.dmg
+*.dmg.sha256
+__pycache__/

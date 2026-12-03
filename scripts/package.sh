@@ -1,0 +1,33 @@
+#!/bin/zsh
+set -euo pipefail
+cd "${0:A:h:h}"
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache"
+python3 - <<'VERIFY'
+from pathlib import Path
+import hashlib,json
+binary=Path('.build/engine/omp-engine')
+manifest=json.loads(Path('.build/engine/engine-manifest.json').read_text())
+if manifest.get('integration') != 'source-sdk' or hashlib.sha256(binary.read_bytes()).hexdigest() != manifest.get('sha256'):
+    raise SystemExit('The source SDK engine is missing or its integrity check failed; run scripts/build-engine.sh')
+VERIFY
+swift build -c release -debug-info-format none --disable-sandbox
+bin_dir=$(swift build -c release --show-bin-path --disable-sandbox)
+stage=$(mktemp -d /tmp/omp-package.XXXXXX)
+app="$stage/OMP.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
+cp "$bin_dir/OMP" "$app/Contents/MacOS/OMP"
+cp Resources/Info.plist "$app/Contents/Info.plist"
+cp Resources/AppIcon.icns .build/engine/engine-manifest.json "$app/Contents/Resources/"
+cp .build/engine/omp-engine "$app/Contents/Helpers/omp-engine"
+cp upstream/oh-my-pi/LICENSE "$app/Contents/Resources/OMP-LICENSE.txt"
+if [[ -f upstream/oh-my-pi/packages/coding-agent/THIRD-PARTY-NOTICES.txt ]]; then
+  cp upstream/oh-my-pi/packages/coding-agent/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
+fi
+codesign --verify --strict "$app/Contents/Helpers/omp-engine"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+mkdir -p dist
+ditto -c -k --norsrc --keepParent "$app" dist/OMP-macOS-arm64.zip
+ditto --norsrc "$app" dist/OMP.app
+print "Built source-integrated application: $PWD/dist/OMP-macOS-arm64.zip"
