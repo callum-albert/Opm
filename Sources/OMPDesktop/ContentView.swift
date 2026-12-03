@@ -13,7 +13,7 @@ struct ContentView: View {
                 ZStack {
                     if store.messages.isEmpty && store.loadingHistory { loadingConversation }
                     else if store.messages.isEmpty { welcome }
-                    else { transcript }
+                    else { transcript.id(store.selectedID) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let req = store.requests.first { RequestCard(store: store, request: req).padding(.horizontal, 24).padding(.bottom, 12) }
                 if let error = store.error {
@@ -113,9 +113,18 @@ struct ContentView: View {
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
                     }
                 }
-                .onChange(of: store.messages.count) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
-                .onChange(of: store.tools.count) { _, _ in if store.busy { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onChange(of: store.messages.last?.text.count ?? 0) { _, _ in if store.busy { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onAppear { scrollToBottom(proxy) }
+                .onChange(of: store.messages.count) { _, count in if count > 0 { scrollToBottom(proxy) } }
+                .onChange(of: store.loadingHistory) { _, loading in if !loading { scrollToBottom(proxy) } }
+                .onChange(of: store.tools.count) { _, _ in if store.busy { scrollToBottom(proxy) } }
+                .onChange(of: store.messages.last?.text.count ?? 0) { _, _ in if store.busy { scrollToBottom(proxy) } }
+        }
+    }
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            await Task.yield()
+            await Task.yield()
+            proxy.scrollTo("bottom", anchor: .bottom)
         }
     }
     private var footer: some View {
