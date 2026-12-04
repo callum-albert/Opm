@@ -169,6 +169,7 @@ struct Sidebar: View {
                 }
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .background { SidebarMaterial().overlay(alignment: .trailing) { Rectangle().fill(.primary.opacity(0.07)).frame(width: 0.5) } }
         .alert("重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名称", text: $renameText)
