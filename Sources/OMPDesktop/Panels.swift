@@ -115,6 +115,8 @@ struct SettingsView: View {
     @ViewState private var pendingExtensionDelete: CatalogExtension?
     @ViewState private var showSystemSkills = false
     @ViewState private var showSystemExtensions = false
+    @ViewState private var draftCompactionMode = "default"
+    @ViewState private var draftCompactionThreshold = 80
     var body: some View {
         TabView(selection: $store.settingsTab) {
             general.tabItem { Label("通用", systemImage: "slider.horizontal.3") }.tag(0)
@@ -147,6 +149,32 @@ struct SettingsView: View {
                     Slider(value: $store.fontSize, in: 11...20, step: 1)
                     Text("\(Int(store.fontSize))").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
                 }
+            }
+            Section("自动压缩上下文") {
+                Picker("触发方式", selection: $draftCompactionMode) {
+                    Text("OMP 默认").tag("default")
+                    Text("按窗口百分比").tag("percent")
+                    Text("按 Token 数").tag("tokens")
+                    Text("关闭自动压缩").tag("off")
+                }.onChange(of: draftCompactionMode) { _, mode in
+                    if mode == "percent" { draftCompactionThreshold = 80 }
+                    else if mode == "tokens" { draftCompactionThreshold = 150_000 }
+                }
+                if draftCompactionMode == "percent" || draftCompactionMode == "tokens" {
+                    TextField(draftCompactionMode == "percent" ? "窗口百分比（1–99）" : "触发 Token 数", value: $draftCompactionThreshold, format: .number)
+                }
+                if store.modelContextWindow > 0 {
+                    LabeledContent("当前模型窗口", value: "\(TaskUsageFooter.tokens(store.modelContextWindow)) Token")
+                }
+                if case .number(let tokens) = store.compactionPoint {
+                    LabeledContent("当前生效触发点", value: "\(TaskUsageFooter.tokens(tokens)) Token")
+                }
+                Text("默认按模型窗口预留空间后触发。自定义阈值适用于本桌面应用；超过窗口的固定阈值由 OMP 自动限制。保存后重新连接，任务执行中不可修改。")
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                Button("保存并应用") { store.applyCompaction(mode: draftCompactionMode, threshold: draftCompactionThreshold) }
+                    .disabled(store.busy || store.activeTaskID != nil)
+            }.onAppear {
+                draftCompactionMode = store.compactionMode; draftCompactionThreshold = store.compactionThreshold
             }
             Section("内置 Agent 引擎") {
                 LabeledContent("集成方式", value: "上游源码 SDK")

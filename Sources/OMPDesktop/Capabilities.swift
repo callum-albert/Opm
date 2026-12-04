@@ -372,7 +372,7 @@ struct CapabilitiesSheet: View {
 
     private var filteredCommands: [JSON] {
         let query = commandQuery.trimmingCharacters(in: .whitespaces)
-        return store.availableCommands.filter { command in
+        return store.slashCommands.filter { command in
             query.isEmpty || command["name"].string.localizedCaseInsensitiveContains(query)
                 || command["aliases"].array.contains { $0.string.localizedCaseInsensitiveContains(query) }
                 || command["description"].string.localizedCaseInsensitiveContains(query)

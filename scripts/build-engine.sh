@@ -52,4 +52,5 @@ PY
 smoke_dir=$(mktemp -d /tmp/omp-engine-smoke.XXXXXX)
 OMP_DESKTOP_ROOT="$smoke_dir" PI_NATIVES_DIR="$smoke_dir/Natives" PI_CODING_AGENT_DIR="$smoke_dir/Agent" .build/engine/omp-engine --desktop-smoke
 python3 scripts/smoke-engine.py .build/engine/omp-engine
+python3 scripts/test-task-metrics.py .build/engine/omp-engine
 print 'Built and smoke-verified application-owned SDK engine from upstream source.'

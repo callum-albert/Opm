@@ -4,6 +4,7 @@ import AppKit
 struct Composer: View {
     @Bindable var store: AppStore
     @ViewState private var modelPicker = false
+    @ViewState private var commandIndex = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 16) {
@@ -26,7 +27,8 @@ struct Composer: View {
                         } }.padding(.horizontal, 17).padding(.top, 12)
                     }.scrollIndicators(.hidden)
                 }
-                PromptEditor(text: $store.draft, placeholder: store.busy ? "补充想法，加入后续队列…" : "描述你想构建的内容，/ 调用指令，@ 引用文件", onSubmit: store.send)
+                PromptEditor(text: $store.draft, placeholder: store.busy ? "补充想法，加入后续队列…" : "描述你想构建的内容，/ 调用指令，@ 引用文件", onSubmit: submit,
+                             onComplete: { completion }, onMoveSuggestion: moveSuggestion)
                     .frame(height: 62).padding(.horizontal, 17).padding(.top, 17)
                 HStack(spacing: 10) {
                     IconButton(icon: "plus", help: "添加文件或图片", action: store.attach)
@@ -40,9 +42,9 @@ struct Composer: View {
                     Menu {
                         ForEach(store.thinkingLevels, id: \.self) { level in Button(level.capitalized) { store.command("set_thinking_level", ["level": .string(level)]) } }
                     } label: { Text(store.thinking.capitalized).font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!store.connected || store.busy)
-                    Button { if store.busy && store.draft.isEmpty { store.abort() } else { store.send() } } label: {
+                    Button { if store.busy && store.draft.isEmpty { store.abort() } else { submit() } } label: {
                         Image(systemName: store.busy && store.draft.isEmpty ? "stop.fill" : "arrow.up").font(.system(size: 16, weight: .semibold)).foregroundStyle(canSend ? Color.white : Color.secondary).frame(width: 34, height: 34).background(canSend ? Color.accentColor : Color.primary.opacity(0.06), in: Circle())
-                    }.buttonStyle(.plain).disabled(!store.busy && (!store.connected || (store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && store.attachments.isEmpty))).help(store.busy ? "停止任务 / 发送补充" : "发送 · Return").accessibilityLabel("发送消息")
+                    }.buttonStyle(.plain).disabled(!canSend).help(store.busy ? "停止任务 / 发送补充" : "发送 · Return").accessibilityLabel("发送消息")
                 }.padding(10)
             }
             .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 22))
@@ -51,35 +53,52 @@ struct Composer: View {
             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                 for p in providers { _ = p.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in store.attachments.append(Attachment(url: url)) } } } }; return !providers.isEmpty
             }
-        }
+            TaskUsageFooter(run: store.currentTaskRuns.last, context: store.context, window: store.modelContextWindow)
+        }.onChange(of: store.draft) { _, _ in commandIndex = 0 }
+            .onChange(of: store.availableCommands) { _, _ in commandIndex = 0 }
     }
     private var slashQuery: String? {
-        let rest = store.draft.dropFirst()
-        guard store.draft.hasPrefix("/"), !rest.contains(where: { $0.isWhitespace }) else { return nil }
-        return String(rest)
+        SlashCommands.query(store.draft)
     }
     private var suggestedCommands: [JSON] {
-        guard let query = slashQuery else { return [] }
-        return Array(store.availableCommands.filter { command in
-            query.isEmpty || command["name"].string.localizedCaseInsensitiveContains(query)
-                || command["aliases"].array.contains { $0.string.localizedCaseInsensitiveContains(query) }
-                || command["description"].string.localizedCaseInsensitiveContains(query)
-        }.prefix(8))
+        SlashCommands.suggestions(store.draft, commands: store.slashCommands)
+    }
+    private var completion: String? {
+        guard suggestedCommands.indices.contains(commandIndex) else { return nil }
+        return "/" + suggestedCommands[commandIndex]["name"].string + " "
+    }
+    private func submit() {
+        store.draft = SlashCommands.submission(store.draft, commands: store.slashCommands, selectedIndex: commandIndex)
+        store.send()
+    }
+    private func moveSuggestion(_ delta: Int) -> Bool {
+        guard !suggestedCommands.isEmpty else { return false }
+        commandIndex = (commandIndex + delta + suggestedCommands.count) % suggestedCommands.count
+        return true
     }
     private var commandSuggestions: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollViewReader { proxy in
+            ScrollView {
+            VStack(spacing: 0) {
             ForEach(Array(suggestedCommands.enumerated()), id: \.offset) { index, command in
                 Button { store.draft = "/" + command["name"].string + " " } label: {
                     HStack(spacing: 10) {
                         Text("/" + command["name"].string).font(.system(size: 11, weight: .medium, design: .monospaced))
                         Text(command["description"].string).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 8)
-                        let source = command["source"].string
-                        if !source.isEmpty { Text(source).font(.system(size: 9)).foregroundStyle(.tertiary) }
-                    }.padding(.horizontal, 12).padding(.vertical, 7).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                        if index == commandIndex { Text("Tab ↹").font(.system(size: 9)).foregroundStyle(.secondary) }
+                    }.padding(.horizontal, 12).frame(height: 33).contentShape(Rectangle())
+                        .background(index == commandIndex ? Color.accentColor.opacity(0.10) : Color.clear)
+                }.buttonStyle(.plain).id(index)
                 if index < suggestedCommands.count - 1 { Divider().opacity(0.35) }
             }
+            }
+            }.frame(height: min(CGFloat(suggestedCommands.count) * 34, 204))
+                .onChange(of: commandIndex) { _, index in proxy.scrollTo(index) }
+            }
+            Text("↑↓ 选择 · Tab 补全 · Return 执行所选命令 · Shift Return 换行")
+                .font(.system(size: 9)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 6)
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.08)))
@@ -114,7 +133,7 @@ struct Composer: View {
             store.draft.replaceSubrange(range, with: "@" + path + " ")
         }
     }
-    private var canSend: Bool { store.busy || (store.connected && (!store.draft.isEmpty || !store.attachments.isEmpty)) }
+    private var canSend: Bool { store.busy || ((store.connected || slashQuery != nil) && (!store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !store.attachments.isEmpty)) }
     private var approvalLabel: String { store.approval == "yolo" ? "完全自动" : store.approval == "always-ask" ? "每次询问" : "工作区内修改" }
     private func setApproval(_ value: String) { store.approval = value; if store.connected { store.connect() } }
     private func changeMode(_ value: String) { store.mode = value; if store.connected { store.connect() } }
@@ -125,21 +144,28 @@ struct PromptEditor: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
     var onSubmit: () -> Void
+    var onComplete: (() -> String?)? = nil
+    var onMoveSuggestion: ((Int) -> Bool)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView(); scroll.drawsBackground = false; scroll.hasVerticalScroller = true
-        let editor = ComposerTextView(); editor.isRichText = false; editor.drawsBackground = false
+        let editor = ComposerTextView(); editor.isRichText = false; editor.drawsBackground = false; editor.allowsUndo = true
         editor.font = .systemFont(ofSize: 14); editor.textColor = .labelColor; editor.insertionPointColor = .controlAccentColor
         editor.textContainerInset = NSSize(width: 0, height: 3); editor.isVerticallyResizable = true; editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]; editor.textContainer?.widthTracksTextView = true
         editor.delegate = context.coordinator; editor.placeholder = placeholder; editor.onSubmit = onSubmit
+        editor.onComplete = onComplete; editor.onMoveSuggestion = onMoveSuggestion
         editor.setAccessibilityLabel("消息输入框"); scroll.documentView = editor; return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let editor = scroll.documentView as? ComposerTextView else { return }
-        if editor.string != text && !editor.hasMarkedText() { editor.string = text }
+        if editor.string != text && !editor.hasMarkedText() {
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        }
         editor.placeholder = placeholder; editor.onSubmit = onSubmit; editor.needsDisplay = true
+        editor.onComplete = onComplete; editor.onMoveSuggestion = onMoveSuggestion
     }
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: PromptEditor; init(_ parent: PromptEditor) { self.parent = parent }
@@ -148,8 +174,18 @@ struct PromptEditor: NSViewRepresentable {
 }
 final class ComposerTextView: NSTextView {
     var placeholder = ""; var onSubmit: (() -> Void)?
+    var onComplete: (() -> String?)?
+    var onMoveSuggestion: ((Int) -> Bool)?
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 36 && !event.modifierFlags.contains(.shift) && !hasMarkedText() { onSubmit?(); return }
+        if !hasMarkedText(), event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty {
+            if event.keyCode == 36 || event.keyCode == 76 { onSubmit?(); return }
+            if event.keyCode == 48, let replacement = onComplete?() {
+                insertText(replacement, replacementRange: NSRange(location: 0, length: (string as NSString).length))
+                return
+            }
+            if event.keyCode == 125, onMoveSuggestion?(1) == true { return }
+            if event.keyCode == 126, onMoveSuggestion?(-1) == true { return }
+        }
         super.keyDown(with: event)
     }
     override func draw(_ dirtyRect: NSRect) {

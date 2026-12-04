@@ -7,7 +7,39 @@ struct MessageView: View {
     var busy: Bool
     var tools: [ToolRun] = []
     @ViewState private var hovering = false
+    @ViewState private var instructionExpanded = true
     var body: some View {
+        Group {
+            if item.role == "user" { instructionCard }
+            else { response }
+        }.onHover { hovering = $0 }
+    }
+    private var instructionCard: some View {
+        let lines = item.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(String(lines.first ?? "")).font(.system(size: 13, weight: .semibold))
+                    .lineLimit(instructionExpanded ? nil : 2).textSelection(.enabled)
+                if lines.count > 1, instructionExpanded {
+                    MarkdownBody(text: String(lines[1])).foregroundStyle(.secondary)
+                }
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.14), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.035), radius: 12, y: 4)
+            VStack(spacing: 10) {
+                Button { instructionExpanded.toggle() } label: {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 17)).frame(width: 26, height: 26)
+                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help(instructionExpanded ? "收起指令" : "展开指令")
+                    .accessibilityLabel(instructionExpanded ? "收起指令" : "展开指令")
+                Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(item.text, forType: .string) } label: {
+                    Image(systemName: "doc.on.doc").font(.system(size: 11))
+                }.buttonStyle(.plain).foregroundStyle(.tertiary).opacity(hovering ? 1 : 0).help("复制指令")
+            }.padding(.top, 8)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var response: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 if item.role == "assistant" { BrandMark(size: 16) } else { Image(systemName: "person.crop.circle").foregroundStyle(.secondary) }
@@ -21,7 +53,7 @@ struct MessageView: View {
             if !item.text.isEmpty { MarkdownBody(text: item.text) }
             else if item.role == "assistant" && busy && tools.isEmpty { Text("正在思考…").font(.system(size: 13)).foregroundStyle(.tertiary) }
             ForEach(tools) { ToolCard(tool: $0) }
-        }.padding(item.role == "user" ? 17 : 0).frame(maxWidth: .infinity, alignment: .leading).background(item.role == "user" ? Color.primary.opacity(0.035) : .clear, in: RoundedRectangle(cornerRadius: 15)).onHover { hovering = $0 }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

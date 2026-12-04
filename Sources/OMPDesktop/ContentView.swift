@@ -15,7 +15,7 @@ struct ContentView: View {
                     else if store.messages.isEmpty { welcome }
                     else { transcript.id(store.selectedID) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let req = store.requests.first { RequestCard(store: store, request: req).padding(.horizontal, 24).padding(.bottom, 12) }
+                if let req = store.requests.first { RequestCard(store: store, request: req).id(req.id).padding(.horizontal, 24).padding(.bottom, 12) }
                 if let error = store.error {
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
@@ -25,10 +25,12 @@ struct ContentView: View {
                     }.padding(12).background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 24).padding(.bottom, 8)
                 }
                 if !store.messages.isEmpty { Composer(store: store).frame(maxWidth: 1000).padding(.horizontal, 24).padding(.bottom, 14) }
-                footer
             }
             .background(Color(nsColor: .windowBackgroundColor))
-            if store.showInspector { Inspector(store: store).frame(width: 310).transition(.move(edge: .trailing)) }
+            if store.showBtw {
+                Divider()
+                BtwPanel(store: store).frame(width: 380).transition(.move(edge: .trailing))
+            } else if store.showInspector { Inspector(store: store).frame(width: 310).transition(.move(edge: .trailing)) }
         }
         .foregroundStyle(.primary)
         .environment(\.transcriptFontSize, CGFloat(store.fontSize))
@@ -37,9 +39,12 @@ struct ContentView: View {
         .onChange(of: store.showSettings) { _, show in if show { openSettings(); store.showSettings = false } }
         .sheet(isPresented: $store.updater.showUpdate) { UpdatePrompt(updater: store.updater) }
         .sheet(isPresented: $store.showCapabilities) { CapabilitiesSheet(store: store) }
+        .sheet(isPresented: $store.showSessionTree) { SessionTreeSheet(store: store) }
         .sheet(isPresented: Binding(get: { !store.previewTitle.isEmpty }, set: { if !$0 { store.previewTitle = "" } })) { PreviewSheet(store: store) }
         .task { if store.currentWorkspace != nil { store.connect() } }
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: store.showInspector)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: store.showBtw)
+        .onChange(of: store.showInspector) { _, visible in if visible { store.showBtw = false } }
         .overlay(alignment: .top) {
             if let notice = store.notice {
                 Text(notice).font(.system(size: 12, weight: .medium)).padding(.horizontal, 18).padding(.vertical, 10).glassPanel(14).padding(.top, 50)
@@ -93,19 +98,28 @@ struct ContentView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
+                // Measure the full history before bottom anchoring; lazy height estimates can leave the viewport blank.
+                VStack(alignment: .leading, spacing: 28) {
                     ForEach(store.messages.filter { ["user", "assistant"].contains($0.role) }) { item in
-                        MessageView(item: item, busy: store.busy, tools: store.toolsForMessage(item))
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(store.currentTaskRuns.filter { $0.firstAssistantTimestamp == item.raw["timestamp"].number && item.role == "assistant" }) { run in
+                                TaskDurationHeader(run: run)
+                            }
+                            MessageView(item: item, busy: store.busy, tools: store.toolsForMessage(item))
+                        }
                     }
                     if !store.orphanTools.isEmpty {
                         DisclosureGroup {
-                            LazyVStack(spacing: 7) { ForEach(store.orphanTools) { ToolCard(tool: $0) } }.padding(.top, 8)
+                            VStack(spacing: 7) { ForEach(store.orphanTools) { ToolCard(tool: $0) } }.padding(.top, 8)
                         } label: { Label("\(store.tools.count) 次工具调用", systemImage: "wrench.and.screwdriver").font(.system(size: 12)).foregroundStyle(.secondary) }
                     }
                     if store.busy { HStack(spacing: 10) { ProgressView().controlSize(.small); Text("OMP 正在工作").font(.system(size: 12)).foregroundStyle(.secondary); Spacer(); Button("停止", action: store.abort).font(.system(size: 12)).buttonStyle(.plain) } }
+                    ForEach(store.currentTaskRuns.filter { $0.firstAssistantTimestamp == nil }) { run in
+                        TaskDurationHeader(run: run)
+                    }
                     Color.clear.frame(height: 1).id("bottom")
                 }.padding(.vertical, 30).frame(maxWidth: 1000).padding(.horizontal, 24).frame(maxWidth: .infinity)
-            }.defaultScrollAnchor(.bottom)
+            }.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
                 .mask {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
@@ -113,28 +127,10 @@ struct ContentView: View {
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
                     }
                 }
-                .onAppear { scrollToBottom(proxy) }
-                .onChange(of: store.messages.count) { _, count in if count > 0 { scrollToBottom(proxy) } }
-                .onChange(of: store.loadingHistory) { _, loading in if !loading { scrollToBottom(proxy) } }
-                .onChange(of: store.tools.count) { _, _ in if store.busy { scrollToBottom(proxy) } }
-                .onChange(of: store.messages.last?.text.count ?? 0) { _, _ in if store.busy { scrollToBottom(proxy) } }
+                .onChange(of: store.messages.count) { _, count in if count > 0 { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: store.tools.count) { _, _ in if store.busy { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: store.messages.last?.text.count ?? 0) { _, _ in if store.busy { proxy.scrollTo("bottom", anchor: .bottom) } }
         }
-    }
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        Task { @MainActor in
-            await Task.yield()
-            await Task.yield()
-            proxy.scrollTo("bottom", anchor: .bottom)
-        }
-    }
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Text("⌥").font(.system(size: 11, weight: .semibold))
-            Text("OMP Desktop").font(.system(size: 10))
-            Spacer()
-            if store.context != .null { Text("上下文 \(Int(store.context["percent"].number))% · \(store.thinking)").font(.system(size: 10)) }
-            else { Text("本地工作区 · 原生体验").font(.system(size: 10)) }
-        }.foregroundStyle(.quaternary).padding(.horizontal, 26).frame(height: 28)
     }
 }
 struct Sidebar: View {

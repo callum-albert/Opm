@@ -65,7 +65,7 @@ enum RPCError: LocalizedError { case message(String); var errorDescription: Stri
     private var pending: [String: CheckedContinuation<JSON, Error>] = [:]
     private var timeouts: [String: Task<Void, Never>] = [:]
     private(set) var running = false
-    func start(executable: String, cwd: String, session: String?, approval: String, plan: Bool, model: String? = nil, isolated: String? = nil) async throws {
+    func start(executable: String, cwd: String, session: String?, approval: String, plan: Bool, model: String? = nil, isolated: String? = nil, compactionMode: String = "default", compactionThreshold: Int = 80) async throws {
         let previous = process
         stop()
         let launch = UUID(); launchID = launch
@@ -84,6 +84,7 @@ enum RPCError: LocalizedError { case message(String); var errorDescription: Stri
         if let model { args += ["--model", model] }
         if let session { args += ["--session", session] }
         if plan { args += ["--plan"] }
+        if compactionMode != "default" { args += ["--compaction-mode", compactionMode, "--compaction-threshold", String(compactionThreshold)] }
         p.arguments = args
         p.currentDirectoryURL = URL(fileURLWithPath: cwd)
         var env = ProcessInfo.processInfo.environment

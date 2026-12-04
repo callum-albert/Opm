@@ -34,7 +34,27 @@ struct ModelOption: Identifiable, Equatable {
     init(_ j: JSON) { provider = j["provider"].string; modelID = j["id"].string; name = j["name"].string.isEmpty ? modelID : j["name"].string }
 }
 struct Attachment: Identifiable { var id = UUID(); var url: URL; var isImage: Bool { ["png", "jpg", "jpeg", "gif", "webp"].contains(url.pathExtension.lowercased()) } }
-struct UIRequest: Identifiable { var frame: JSON; var id: String { frame["id"].string }; var method: String { frame["method"].string } }
+struct UIRequest: Identifiable {
+    var frame: JSON
+    var id: String { frame["id"].string }
+    var method: String { frame["method"].string }
+    var approvalOption: String? {
+        guard method == "select" else { return nil }
+        let options = frame["options"].array.map(\.string)
+        guard options.contains("Deny") else { return nil }
+        return options.first { $0 == "Approve Once" } ?? options.first { $0 == "Approve" }
+    }
+    var isApproval: Bool { method == "confirm" || approvalOption != nil }
+    func approvalResponse(allow: Bool) -> [String: JSON] {
+        method == "confirm" ? ["confirmed": .bool(allow)] : ["value": .string(allow ? approvalOption ?? "Deny" : "Deny")]
+    }
+    func keyboardResponse(keyCode: UInt16) -> [String: JSON]? {
+        guard isApproval else { return nil }
+        if keyCode == 36 || keyCode == 76 { return approvalResponse(allow: true) }
+        if keyCode == 53 { return approvalResponse(allow: false) }
+        return nil
+    }
+}
 struct FileNode: Identifiable { var url: URL; var directory: Bool; var id: String { url.path }; var name: String { url.lastPathComponent } }
 struct GitFile: Identifiable, Equatable {
     var path: String; var index: String; var worktree: String
@@ -46,4 +66,4 @@ struct GitFile: Identifiable, Equatable {
 struct SessionSummary: Identifiable, Equatable {
     var id: String; var title: String; var cwd: String; var path: String; var updated: Date
 }
-struct SavedState: Codable { var workspaces: [Workspace]; var conversations: [Conversation]; var selectedID: UUID? }
+struct SavedState: Codable { var workspaces: [Workspace]; var conversations: [Conversation]; var selectedID: UUID?; var taskRuns: [TaskRun]? = nil }

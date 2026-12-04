@@ -54,11 +54,27 @@ import UniformTypeIdentifiers
     var approval = "write"
     var providers: [JSON] = []
     var availableCommands: [JSON] = []
+    var showSessionTree = false
+    var sessionTree: [SessionTreeRow] = []
+    var treeSelection: String?
+    var treeLoading = false
+    var treeError: String?
+    var showBtw = false
+    var btwTopics: [BtwTopic] = []
+    var btwStarting = false
+    var btwError: String?
     var savingCredential = false
     var subagents: [JSON] = []
     var todos: [JSON] = []
     var context: JSON = .null
     var stats: JSON = .null
+    var taskRuns: [TaskRun] = []
+    var activeTaskID: UUID?
+    var usageTotals = TokenUsage()
+    var modelContextWindow = 0.0
+    var compactionPoint: JSON = .null
+    var compactionMode = UserDefaults.standard.string(forKey: "compactionMode") ?? "default"
+    var compactionThreshold = UserDefaults.standard.object(forKey: "compactionThreshold") as? Int ?? 80
     var fileNodes: [FileNode] = []
     var browsingPath: URL?
     var preview = ""
@@ -77,7 +93,7 @@ import UniformTypeIdentifiers
         didSet { UserDefaults.standard.set(fontSize, forKey: "transcriptFontSize") }
     }
     let rpc = RPCClient()
-    private var generation = UUID()
+    private(set) var generation = UUID()
     private var preferredModel: String? = UserDefaults.standard.string(forKey: "selectedModel")
     private var lastAgentRefresh = Date.distantPast
     private let stateURL: URL
@@ -96,10 +112,17 @@ import UniformTypeIdentifiers
             workspaces = s.workspaces; conversations = s.conversations; selectedID = s.selectedID
             workspaceID = conversations.first { $0.id == selectedID }?.workspaceID ?? workspaces.first?.id
             loadingHistory = selectedID != nil
+            taskRuns = s.taskRuns ?? []
+            for i in taskRuns.indices where taskRuns[i].endedAt == nil {
+                taskRuns[i].endedAt = taskRuns[i].lastUpdated; taskRuns[i].interrupted = true
+            }
         }
         rpc.onEvent = { [weak self] in self?.handle($0) }
         rpc.onExit = { [weak self] s in
             guard let self else { return }
+            self.finishTask(interrupted: true)
+            self.btwStarting = false
+            for i in self.btwTopics.indices { self.btwTopics[i].interrupt() }
             self.connected = false; self.busy = false; self.connecting = false; self.loadingHistory = false
             self.error = self.diagnostics.isEmpty ? s : s + "\n" + String(self.diagnostics.suffix(1800))
         }
@@ -108,7 +131,7 @@ import UniformTypeIdentifiers
         }
     }
     func persist() {
-        let s = SavedState(workspaces: workspaces, conversations: conversations, selectedID: selectedID)
+        let s = SavedState(workspaces: workspaces, conversations: conversations, selectedID: selectedID, taskRuns: taskRuns)
         do { try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true); try JSONEncoder.pretty.encode(s).write(to: stateURL, options: .atomic) }
         catch { self.error = "无法保存会话索引：\(error.localizedDescription)" }
     }
@@ -155,6 +178,7 @@ import UniformTypeIdentifiers
             try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
         }
         conversations.removeAll { $0.id == c.id }
+        taskRuns.removeAll { $0.conversationID == c.id }
         persist()
     }
     func togglePin(_ c: Conversation) {
@@ -168,13 +192,17 @@ import UniformTypeIdentifiers
     }
     func connect() {
         guard let w = currentWorkspace else { return }
+        finishTask(interrupted: true)
+        showSessionTree = false; sessionTree = []; treeSelection = nil; treeLoading = false; treeError = nil
+        showBtw = false; btwTopics = []; btwStarting = false; btwError = nil
+        usageTotals = TokenUsage(); modelContextWindow = 0; compactionPoint = .null; context = .null
         generation = UUID(); let gen = generation
         connected = false; connecting = true; error = nil; busy = false; requests = []; diagnostics = ""
         do {
             guard engineManifest["integration"].string == "source-sdk", FileManager.default.isExecutableFile(atPath: executable) else { throw RPCError.message("应用缺少从上游源码构建的内置 Agent 引擎。请完成源码构建后重新打包。") }
             Task {
               do {
-            try await rpc.start(executable: executable, cwd: w.path, session: currentConversation?.sessionPath, approval: approval, plan: mode == "plan", model: preferredModel, isolated: agentDirectory.path)
+            try await rpc.start(executable: executable, cwd: w.path, session: currentConversation?.sessionPath, approval: approval, plan: mode == "plan", model: preferredModel, isolated: agentDirectory.path, compactionMode: compactionMode, compactionThreshold: compactionThreshold)
                     guard generation == gen else { return }
                     _ = try await rpc.request("negotiate_protocol", ["protocolVersion": .number(2)], timeout: 60)
                     let state = try await rpc.request("get_state", timeout: 60)
@@ -186,7 +214,7 @@ import UniformTypeIdentifiers
                     loadingHistory = false
                     restoreTools()
                     let m = try await rpc.request("get_available_models"); guard generation == gen else { return }; models = m["models"].array.map(ModelOption.init)
-                    if let commands = try? await rpc.request("get_available_commands") { availableCommands = commands["commands"].array }
+                    if let commands = try? await rpc.request("get_available_commands") { guard generation == gen else { return }; availableCommands = commands["commands"].array }
                     refreshFileMentions()
                     try? rpc.send("set_subagent_subscription", ["level": .string("progress")])
                     try? rpc.send("set_ask_dialog", ["enabled": .bool(true)])
@@ -196,6 +224,8 @@ import UniformTypeIdentifiers
     }
     func applyState(_ s: JSON) {
         if !s["model"]["id"].string.isEmpty { selectedModel = ModelOption(s["model"]) }
+        let window = s["model"]["contextWindow"].number
+        if window > 0 && window != modelContextWindow { modelContextWindow = window; compactionPoint = .null }
         let level = s["configuredThinkingLevel"].string.isEmpty ? s["thinkingLevel"].string : s["configuredThinkingLevel"].string
         if !level.isEmpty { thinking = level }
         if !s["thinkingLevels"].array.isEmpty { thinkingLevels = s["thinkingLevels"].array.map(\.string) }
@@ -214,6 +244,9 @@ import UniformTypeIdentifiers
     }
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.split(whereSeparator: { $0.isWhitespace }).first == "/btw" { sendSlash(text); return }
+        guard requests.isEmpty else { notice = "请先处理当前权限或输入请求"; return }
+        if text.hasPrefix("/") { sendSlash(text); return }
         guard connected, !text.isEmpty || !attachments.isEmpty else { return }
         var message = text; var images: [JSON] = []
         do {
@@ -226,12 +259,11 @@ import UniformTypeIdentifiers
                 } else { message += "\n附加文件（请用 read 工具读取）：" + a.url.path }
             }
             let wasBusy = busy
-            let isCommand = text.hasPrefix("/")
             try rpc.send(wasBusy ? "follow_up" : "prompt", ["message": .string(message), "images": .array(images)], id: UUID().uuidString)
-            if !wasBusy && !isCommand { busy = true }
+            if !wasBusy { beginTask(); busy = true }
             else if wasBusy { notice = "已加入后续消息队列" }
             if let i = conversations.firstIndex(where: { $0.id == selectedID }) {
-                if !isCommand && conversations[i].title == "新会话" { conversations[i].title = String(text.prefix(32)) }
+                if conversations[i].title == "新会话" { conversations[i].title = String(text.prefix(32)) }
                 conversations[i].updated = Date(); persist()
             }
             draft = ""; attachments = []
@@ -239,8 +271,6 @@ import UniformTypeIdentifiers
     }
     func abort() { command("abort") }
     func runSlash(_ text: String) {
-        guard connected else { notice = "连接后才能运行指令"; return }
-        guard !busy else { notice = "请先停止当前任务"; return }
         draft = text
         send()
     }
@@ -249,29 +279,51 @@ import UniformTypeIdentifiers
         if p.runModal() == .OK { attachments.append(contentsOf: p.urls.map { Attachment(url: $0) }) }
     }
     func respond(_ request: UIRequest, fields: [String: JSON]) {
+        guard requests.first?.id == request.id else { return }
         do { try rpc.send("extension_ui_response", fields, id: request.id); requests.removeAll { $0.id == request.id } } catch { self.error = error.localizedDescription }
     }
     func handle(_ f: JSON) {
         switch f["type"].string {
-        case "engine_error": error = f["message"].string; connecting = false; connected = false
+        case "engine_error": error = f["message"].string; connecting = false; connected = false; finishTask(interrupted: true)
         case "available_commands_update": availableCommands = f["commands"].array
+        case "btw_record": receiveBtw(f["record"])
+        case "btw_delta":
+            if let i = btwTopics.firstIndex(where: { $0.id == f["recordId"].string }) { btwTopics[i].append(f["delta"].string) }
+        case "notice":
+            if f["source"].string == "btw-history" { btwError = f["message"].string }
+        case "config_update": refreshState()
+        case "session_info_update":
+            if let i = conversations.firstIndex(where: { $0.id == selectedID }), !f["title"].string.isEmpty {
+                conversations[i].title = f["title"].string; persist()
+            }
         case "command_output":
             if !f["text"].string.isEmpty {
                 let text = f["text"].string
                 messages.append(TranscriptItem(id: "command-\(UUID().uuidString)", role: "assistant", text: text))
                 commandLog.append(text); if commandLog.count > 40 { commandLog.removeFirst(commandLog.count - 40) }
             }
-        case "agent_start": busy = true
-        case "session_settled": busy = false; refreshState()
+        case "agent_start": beginTask(); busy = true
+        case "session_settled": busy = false; finishTask(); refreshState()
         case "agent_end": refreshState()
         case "prompt_result":
             busy = !f["sessionSettled"].bool
-            if f["status"].string == "error" { error = f["error"]["message"].string; busy = false }
+            if f["status"].string == "error" { error = f["error"]["message"].string }
+            if f["sessionSettled"].bool { finishTask(interrupted: f["status"].string == "error" || f["status"].string == "aborted") }
             refreshState()
+            if f["agentInvoked"] == .bool(false) {
+                let gen = generation
+                Task { await reloadAfterSlash(generation: gen) }
+            }
         case "message_start", "message_update", "message_end":
             let m = f["message"]; guard !m["role"].string.isEmpty else { return }
             let id = f["messageId"].string.isEmpty ? "live-\(messages.count)" : f["messageId"].string
             let item = TranscriptItem.parse(m, id: id)
+            if item.role == "assistant", let i = taskRuns.firstIndex(where: { $0.id == activeTaskID }),
+               taskRuns[i].firstAssistantMessageID == nil || taskRuns[i].firstAssistantMessageID == id,
+               m["timestamp"].number > 0 {
+                taskRuns[i].firstAssistantMessageID = id
+                taskRuns[i].firstAssistantTimestamp = m["timestamp"].number
+            }
             if let i = messages.firstIndex(where: { $0.id == id }) { messages[i] = item } else { messages.append(item) }
             if !m["errorMessage"].string.isEmpty { error = m["errorMessage"].string }
         case "tool_execution_start":
@@ -283,13 +335,17 @@ import UniformTypeIdentifiers
             tools[i].finished = f["type"].string == "tool_execution_end"; tools[i].isError = f["isError"].bool
         case "extension_ui_request":
             let method = f["method"].string
-            if ["select", "confirm", "input", "editor", "ask", "form", "open_url"].contains(method) { requests.append(UIRequest(frame: f)) }
+            if method == "setStatus", f["statusKey"].string == "omp.task-metrics",
+               let data = f["statusText"].string.data(using: .utf8), let snapshot = try? JSONDecoder().decode(JSON.self, from: data) {
+                receiveTaskMetrics(snapshot)
+            }
+            else if ["select", "confirm", "input", "editor", "ask", "form", "open_url"].contains(method) { requests.append(UIRequest(frame: f)) }
             else if method == "notify" { notice = f["message"].string }
             else if method == "cancel" { requests.removeAll { $0.id == f["targetId"].string } }
             else if method == "set_editor_text" { draft = f["text"].string }
         case "subagent_lifecycle", "subagent_progress": refreshAgents()
         case "response":
-            if !f["success"].bool { error = f["error"].string; if f["command"].string == "prompt" { busy = false } }
+            if !f["success"].bool { error = f["error"].string; if f["command"].string == "prompt" { busy = false; finishTask(interrupted: true) } }
         case "auto_compaction_start": notice = "正在整理上下文…"
         case "auto_compaction_end": notice = "上下文已整理"; refreshState()
         default: break
@@ -367,5 +423,5 @@ import UniformTypeIdentifiers
         guard connected else { return }; previewTitle = "工作区变更"
         Task { do { let r = try await rpc.request("bash", ["command": .string("git diff --no-ext-diff --stat && git diff --no-ext-diff -- ." )]); preview = r["output"].string; if preview.isEmpty { preview = "工作区没有未暂存的变更。" } } catch { self.error = error.localizedDescription } }
     }
-    func shutdown() { rpc.stop() }
+    func shutdown() { finishTask(interrupted: true); rpc.stop() }
 }

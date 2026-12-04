@@ -8,58 +8,49 @@ struct RequestCard: View {
     @ViewState private var input = ""
     @ViewState private var answers: [String: Set<String>] = [:]
     @ViewState private var custom: [String: String] = [:]
-    @ViewState private var keyMonitor: Any?
     var body: some View {
         Group {
-            if request.method == "confirm" { confirmation }
+            if request.isApproval { confirmation }
             else { generic }
         }
-        .onAppear { input = request.frame["prefill"].string; installKeyMonitor() }
-        .onDisappear { removeKeyMonitor() }
-        .id(request.id)
-    }
-    private func installKeyMonitor() {
-        guard request.method == "confirm", keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
-            if event.keyCode == 36 || event.keyCode == 76 {
-                store.respond(request, fields: ["confirmed": .bool(true)])
-                return nil
-            }
-            if event.keyCode == 53 {
-                store.respond(request, fields: ["confirmed": .bool(false)])
-                return nil
-            }
-            return event
-        }
-    }
-    private func removeKeyMonitor() {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        .onAppear { input = request.frame["prefill"].string }
+        .background(RequestKeyboard(request: request) { fields in store.respond(request, fields: fields) }.frame(width: 0, height: 0))
     }
     private var confirmation: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 11) {
                 Image(systemName: "hand.raised.fill").font(.system(size: 15)).foregroundStyle(.orange).frame(width: 20)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(request.frame["title"].string.isEmpty ? "OMP 需要你的确认" : request.frame["title"].string).font(.system(size: 12.5, weight: .semibold))
-                    Text(request.frame["message"].string).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
+                    Text(request.method == "select" ? "允许这次操作？" : request.frame["title"].string.isEmpty ? "OMP 需要你的确认" : request.frame["title"].string).font(.system(size: 12, weight: .semibold)).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
+            ScrollView {
+                Text(request.method == "select" ? request.frame["title"].string : request.frame["message"].string)
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(height: 92)
             HStack(spacing: 8) {
+                let extra = request.frame["options"].array.filter { $0.string != request.approvalOption && $0.string != "Deny" }
+                if request.method == "select", !extra.isEmpty {
+                    Menu("更多授权") {
+                        ForEach(Array(extra.enumerated()), id: \.offset) { _, option in
+                            Button(option.string) { store.respond(request, fields: ["value": option]) }
+                        }
+                    }.menuStyle(.borderlessButton).fixedSize()
+                }
                 Spacer()
-                Button("拒绝") { store.respond(request, fields: ["confirmed": .bool(false)]) }
+                Button("拒绝 · Esc") { store.respond(request, fields: request.approvalResponse(allow: false)) }
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
-                Button("允许") { store.respond(request, fields: ["confirmed": .bool(true)]) }
+                Button("允许一次 ↵") { store.respond(request, fields: request.approvalResponse(allow: true)) }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(14)
-        .frame(maxWidth: 560, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: 460, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08)))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
@@ -101,7 +92,37 @@ struct RequestCard: View {
                 Button("在浏览器中打开登录页面") { let value = request.frame["launchUrl"].string.isEmpty ? request.frame["url"].string : request.frame["launchUrl"].string; if let url = URL(string: value), ["http", "https"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; store.requests.removeAll { $0.id == request.id } }.buttonStyle(.borderedProminent)
             default: EmptyView()
             }
-        }.padding(16).frame(maxWidth: 820).glassPanel(16)
+        }.padding(14).frame(maxWidth: 560).glassPanel(14)
+    }
+}
+// Bind keys to this card's window and current request, including consecutive select approvals.
+struct RequestKeyboard: NSViewRepresentable {
+    let request: UIRequest
+    var respond: ([String: JSON]) -> Void
+    func makeNSView(context: Context) -> KeyView { KeyView() }
+    func updateNSView(_ view: KeyView, context: Context) { view.request = request; view.respond = respond }
+    static func dismantleNSView(_ view: KeyView, coordinator: ()) { view.removeMonitor() }
+    final class KeyView: NSView {
+        var request: UIRequest?
+        var respond: (([String: JSON]) -> Void)?
+        private var monitor: Any?
+        override func viewDidMoveToWindow() {
+            removeMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.handle(event) == true ? nil : event
+            }
+        }
+        func handle(_ event: NSEvent) -> Bool {
+            guard let window, event.window === window, NSApp.keyWindow === window,
+                  (window.firstResponder as? NSTextView)?.hasMarkedText() != true,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  let fields = request?.keyboardResponse(keyCode: event.keyCode) else { return false }
+            if !event.isARepeat { respond?(fields) }
+            return true
+        }
+        func removeMonitor() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+        deinit { removeMonitor() }
     }
 }
 struct NativeForm: NSViewRepresentable {

@@ -87,6 +87,6 @@ notice_path = root / 'session/session-move-notice.ts'
 notice = notice_path.read_text()
 notice_path.write_text(notice.replace('prompt.render(moveNoticeTemplate, details)', 'prompt.render(moveNoticeTemplate, { ...details })'))
 (root / 'desktop').mkdir(exist_ok=True)
-for filename in ['main.ts', 'session-host.ts', 'smoke.ts', 'credentials.ts']:
+for filename in ['main.ts', 'session-host.ts', 'smoke.ts', 'credentials.ts', 'task-metrics.ts']:
     (root / 'desktop' / filename).write_bytes((project / 'Engine' / filename).read_bytes())
 print('Prepared source SDK host and shared upstream worker dispatcher')
